@@ -286,6 +286,10 @@ button {
 .mobile-nav {
   display: none;
 }
+.header-notice {
+  background: var(--color-red-600);
+  color: var(--white);
+}
 /* Hero: brand typography and a text-based service preview */
 .hero-section {
   background: linear-gradient(135deg, var(--white) 10%, var(--bg-soft) 100%);

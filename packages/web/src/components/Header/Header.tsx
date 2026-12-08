@@ -86,6 +86,11 @@ export function Header({ className = '' }: HeaderProps) {
           ))}
         </nav>
       )}
+      <div
+        role='status'
+        className='header-notice bg-red-600 px-4 py-2 text-center text-xs font-semibold text-white sm:text-sm'>
+        정비 후 재오픈 예정입니다.
+      </div>
     </header>
   );
 }
