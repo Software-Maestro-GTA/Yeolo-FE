@@ -60,6 +60,7 @@ export function TasteAnalysisScreen({
     error: errorMessage,
     progress,
     needsMorePhotos,
+    reconnectFailed,
   } = useTasteAnalysisPipeline();
   const finishRef = useRef(onFinish);
   finishRef.current = onFinish;
@@ -142,7 +143,8 @@ export function TasteAnalysisScreen({
     };
   }, [runPipeline, attempt]);
   const showSelectionFailure =
-    needsMorePhotos || (mode === 'limited' && !!errorMessage);
+    needsMorePhotos ||
+    (mode === 'limited' && !!errorMessage && !reconnectFailed);
   const closeAnalysis = onClose || (errorMessage ? onFailureBack : undefined);
   const needsPhotoSettings =
     errorMessage === UI_STRINGS.TASTE_ANALYSIS.PERMISSION_ERROR ||

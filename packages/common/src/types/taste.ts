@@ -1,6 +1,6 @@
 /**
  * @file taste.ts
- * @description Shared taste preference analysis and query types matching API-PREF-3 and API-PREF-4.
+ * @description Shared taste preference analysis and query types for API-PREF-3, API-PREF-4, and API-JOB-1.
  */
 
 export interface ImageMetadata {
@@ -16,7 +16,7 @@ export interface AnalyzeTastePayload {
 }
 
 export interface TasteProgressData {
-  step: 'PREPROCESSING_IMAGE_METADATA' | 'ANALYZING_PREFERENCE';
+  step: string;
   message: string;
 }
 

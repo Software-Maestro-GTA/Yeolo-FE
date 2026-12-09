@@ -262,6 +262,8 @@ export const UI_STRINGS = {
     INSIGHTS_TITLE: '실시간 분석 데이터',
     INSIGHTS_BADGE: '수집 중',
     DEFAULT_INSIGHT_MESSAGE: '실시간 가공 데이터를 처리하고 있습니다.',
+    RECONNECTING: '진행 중인 취향 분석에 다시 연결하고 있어요.',
+    SESSION_CHANGED: '로그인 상태가 바뀌었어요. 다시 시도해 주세요.',
     ERROR_CARD_TITLE: '사진 분석 오류',
     PERMISSION_ERROR:
       '사진 보관함 접근 권한이 필요합니다.\n\n취향 분석을 이용하시려면 기기 [설정 > 여로 > 사진]에서 접근 권한을 허용해 주세요.',
@@ -389,6 +391,7 @@ export const UI_STRINGS = {
     BOTTOM_DESC_2: 'AI가 여로를 그리고 있어요.',
     ERROR_TITLE: '코스 생성 중 오류가 발생했습니다',
     RETURN_TO_CREATE_BTN: '여행 코스 생성 화면으로',
+    SESSION_CHANGED: '로그인 상태가 바뀌었어요. 다시 시도해 주세요.',
     BACKGROUND_CHANNEL: '여행 코스 생성',
     BACKGROUND_TITLE: '여행 코스를 생성하고 있어요',
     BACKGROUND_MESSAGE: '다른 앱을 사용하는 동안에도 코스를 만들고 있어요.',

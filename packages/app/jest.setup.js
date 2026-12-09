@@ -3,6 +3,8 @@
  * @description Global native-module mocks for isolated @yeolo/app Jest tests.
  */
 
+jest.mock('expo-crypto', () => ({ randomUUID: require('crypto').randomUUID }));
+
 // Native decoding and cache hits are verified in the simulator, not by Jest.
 jest.mock('expo-video', () => {
   const React = require('react');

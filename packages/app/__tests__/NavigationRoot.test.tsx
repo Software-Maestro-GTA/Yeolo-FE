@@ -3,6 +3,7 @@
  * @description Verifies UI v3 navigation, course interruption home/history cleanup, onboarding paths and deep links.
  */
 import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCourseStore } from '@yeolo/common';
 import { BackHandler, Platform, PanResponder } from 'react-native';
 import { fireEvent, waitFor, act } from '@testing-library/react-native';
@@ -12,6 +13,7 @@ import {
   handlePanResponderRelease,
 } from '../src/navigation/NavigationRoot';
 import { AuthContext } from '../src/context';
+import * as courseBackgroundService from '../src/services/courseBackgroundService';
 import { renderWithQueryClient as render } from './test-utils';
 
 jest.mock('../src/screens', () => {
@@ -201,6 +203,64 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
     login: jest.fn(),
     logout: jest.fn(),
   };
+
+  it('restores the signed-in account’s pending course into the status card', async () => {
+    const userId = 'resume-course-owner';
+    const jobId = 'feade23b-53af-4fab-98eb-36fc7528eebf';
+    const storageKey = `sse-job:course:${userId}`;
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId })],
+      ['accessToken', 'restored-token'],
+      [storageKey, jobId],
+    ]);
+    const reconnect = jest
+      .spyOn(courseBackgroundService, 'reconnectPendingCourseStream')
+      .mockResolvedValue('restored-course');
+
+    try {
+      const ui = await render(
+        <AuthContext.Provider
+          value={{ ...mockAuthContext, user: { userId } } as any}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      await ui.findByText('결과 보기');
+      expect(reconnect).toHaveBeenCalledTimes(1);
+      expect(reconnect).toHaveBeenCalledWith(
+        expect.any(String),
+        'restored-token',
+        userId,
+        jobId,
+        expect.any(Object),
+        expect.any(Object),
+      );
+      await fireEvent.press(ui.getByTestId('course-generation-status-action'));
+      expect(ui.getByText('CourseDetailScreen: restored-course')).toBeTruthy();
+    } finally {
+      reconnect.mockRestore();
+      await AsyncStorage.multiRemove(['user', 'accessToken', storageKey]);
+    }
+  });
+
+  it('reopens taste analysis when the signed-in account has a pending job', async () => {
+    const userId = 'resume-taste-owner';
+    const storageKey = `sse-job:taste:${userId}`;
+    await AsyncStorage.setItem(
+      storageKey,
+      '5b350013-ec5c-4503-9153-09172b130392',
+    );
+    try {
+      const ui = await render(
+        <AuthContext.Provider
+          value={{ ...mockAuthContext, user: { userId } } as any}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(await ui.findByText('Real Analysis')).toBeTruthy();
+    } finally {
+      await AsyncStorage.removeItem(storageKey);
+    }
+  });
 
   it('생성 중 홈으로 나가 다른 기능을 사용하고 완료 카드로 해당 결과를 연다', async () => {
     const ui = await render(

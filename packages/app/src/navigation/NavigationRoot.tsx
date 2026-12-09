@@ -13,7 +13,8 @@ import {
   View,
   StyleSheet,
 } from 'react-native';
-import { useCourseStore, type BookingKind } from '@yeolo/common';
+import { QueryClientContext } from '@tanstack/react-query';
+import { logger, useCourseStore, type BookingKind } from '@yeolo/common';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 import { BookingScreen } from '../screens/BookingScreen';
 import type { BookingContext, OpenBooking } from '../services/bookingService';
@@ -25,12 +26,24 @@ import type { MbtiType } from '../constants/mbtiProfiles';
 import { AuthContext } from '../context';
 import { NavTab } from '../components/navigation';
 import { MainLayout, OnboardingLayout } from '../layouts';
-import { NAV_STEPS, NAV_TABS, NavStep, UI_STRINGS } from '../constants';
+import {
+  APP_CONFIG,
+  NAV_STEPS,
+  NAV_TABS,
+  NavStep,
+  UI_STRINGS,
+} from '../constants';
 import type { CourseCreateScreenProps } from '../screens/CourseCreateScreen';
 import type { CourseDetailViewState } from '../screens/CourseDetailScreen';
 import { InfoDialog } from '../components/common/InfoDialog';
 import { CourseGenerationStatusCard } from '../components/course/CourseGenerationStatusCard';
 import { useCourseGenerationProgress } from '../hooks/useCourseGenerationProgress';
+import { COURSE_LIST_QUERY_KEY } from '../hooks/queries/useCourseListQuery';
+import { reconnectPendingCourseStream } from '../services/courseBackgroundService';
+import {
+  readPendingSseJob,
+  readSseJobSession,
+} from '../services/sseJobStorage';
 import {
   LoginScreen,
   HomeScreen,
@@ -131,6 +144,9 @@ export function NavigationRoot({
   initialShareToken = '',
 }: NavigationRootProps = {}) {
   const auth = useContext(AuthContext);
+  const queryClient = useContext(QueryClientContext);
+  const recoveryUserId =
+    auth?.isAuthenticated && !auth.isLoading ? auth.user?.userId : undefined;
   const isGenerating = useCourseStore((state) => state.isGenerating);
   const generatedCourseId = useCourseStore((state) => state.createdCourseId);
   const generationMessage = useCourseStore((state) => state.progressMessage);
@@ -393,6 +409,7 @@ export function NavigationRoot({
     const wasAuthenticated = previousAuthenticated.current;
     previousAuthenticated.current = auth?.isAuthenticated;
     if (wasAuthenticated && !auth?.isAuthenticated) {
+      useCourseStore.getState().resetCourseState();
       openedGeneratedCourseId.current = null;
       setGenerationSession(null);
       setShowGenerationStatus(false);
@@ -421,6 +438,59 @@ export function NavigationRoot({
     auth?.hasCompletedOnboarding,
     selectedShareToken,
   ]);
+
+  useEffect(() => {
+    if (!recoveryUserId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const recoverCourse = async () => {
+      const jobId = await readPendingSseJob('course', recoveryUserId);
+      if (!jobId || signal.aborted) return;
+      const { userId, accessToken } = await readSseJobSession();
+      if (userId !== recoveryUserId || !accessToken || signal.aborted) return;
+
+      const apiUrl =
+        process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
+      const courseId = await useCourseStore
+        .getState()
+        .resumeCourse((callbacks) => {
+          setGenerationSession({ awaitingStart: false });
+          setShowGenerationStatus(true);
+          return reconnectPendingCourseStream(
+            apiUrl,
+            accessToken,
+            recoveryUserId,
+            jobId,
+            callbacks,
+            signal,
+          );
+        }, signal);
+      if (courseId && !signal.aborted) {
+        void queryClient?.invalidateQueries({
+          queryKey: COURSE_LIST_QUERY_KEY,
+        });
+      }
+    };
+    const recoverTaste = async () => {
+      const jobId = await readPendingSseJob('taste', recoveryUserId);
+      const current = navStateRef.current;
+      if (
+        !signal.aborted &&
+        jobId &&
+        current.revision <= 1 &&
+        (current.step === NAV_STEPS.HOME || current.step === NAV_STEPS.PHOTO)
+      ) {
+        commitNavigation(NAV_STEPS.TASTE, [current.step]);
+      }
+    };
+    void recoverCourse().catch((error) =>
+      logger.warn('[Navigation] Could not restore the course job:', error),
+    );
+    void recoverTaste().catch((error) =>
+      logger.warn('[Navigation] Could not restore the taste job:', error),
+    );
+    return () => controller.abort();
+  }, [queryClient, recoveryUserId]);
 
   useEffect(() => {
     if (auth?.recentCourseId && !selectedCourseId && auth.isAuthenticated) {

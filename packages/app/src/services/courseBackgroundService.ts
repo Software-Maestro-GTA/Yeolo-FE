@@ -1,17 +1,28 @@
 /**
  * @file courseBackgroundService.ts
- * @description Protects course SSE with native execution and classifies connection interruptions after background transitions independently of screens.
+ * @description Protects course generation with native execution and reconnects interrupted jobs before reporting failure.
  */
 import { requireOptionalNativeModule } from 'expo';
+import { randomUUID } from 'expo-crypto';
 import { AppState, Platform } from 'react-native';
 import {
+  ApiError,
+  JobStreamTerminalError,
   createCourseStreamApi,
+  reconnectCourseGenerationStream,
   CourseStreamError,
   logger,
   type CourseStreamCallbacks,
   type CourseCreateRequest,
 } from '@yeolo/common';
 import { UI_STRINGS } from '../constants/strings';
+import {
+  clearPendingSseJob,
+  isFinishedSseJob,
+  readSseJobSession,
+  savePendingSseJob,
+} from './sseJobStorage';
+import { waitForAppActive } from './waitForAppActive';
 
 interface CourseBackgroundModule {
   startAsync(
@@ -33,13 +44,55 @@ interface CourseBackgroundModule {
   ): { remove(): void };
 }
 
+async function forgetCourseJob(userId: string | null, jobId: string) {
+  if (!userId) return;
+  try {
+    await clearPendingSseJob('course', userId, jobId);
+  } catch (error) {
+    logger.warn('[CourseBackground] Could not clear the pending job:', error);
+  }
+}
+
 /**
- * Acquires native background execution before sending the existing authenticated course request.
- * @param apiUrl Backend URL
- * @param accessToken Access token passed to the common API
- * @param payload Travel conditions
- * @param callbacks Store progress and completion callbacks
- * @returns Generated course ID; rejects on API failure, unavailable execution, or OS cancellation
+ * Subscribes to an existing course job and removes its local ID after a
+ * definitive outcome. An interrupted subscription remains resumable.
+ */
+export async function reconnectPendingCourseStream(
+  apiUrl: string,
+  accessToken: string,
+  userId: string | null,
+  jobId: string,
+  callbacks?: CourseStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<string> {
+  try {
+    await waitForAppActive(signal);
+    if (userId) {
+      const session = await readSseJobSession();
+      if (session.userId !== userId) {
+        throw new Error(UI_STRINGS.COURSE_GENERATING.SESSION_CHANGED);
+      }
+      accessToken = session.accessToken || accessToken;
+    }
+    const courseId = await reconnectCourseGenerationStream(
+      apiUrl,
+      accessToken,
+      jobId,
+      callbacks,
+      { signal },
+    );
+    await forgetCourseJob(userId, jobId);
+    return courseId;
+  } catch (error) {
+    if (isFinishedSseJob(error)) await forgetCourseJob(userId, jobId);
+    throw error;
+  }
+}
+
+/**
+ * Starts one course job and resubscribes to it if the initial SSE disconnects.
+ * @returns The saved course ID.
+ * @throws The server error or the existing background interruption error if recovery fails.
  */
 export async function createBackgroundCourseStreamApi(
   apiUrl: string,
@@ -47,15 +100,67 @@ export async function createBackgroundCourseStreamApi(
   payload: CourseCreateRequest,
   callbacks?: CourseStreamCallbacks,
 ): Promise<string> {
-  if (Platform.OS === 'web')
-    return createCourseStreamApi(apiUrl, accessToken, payload, callbacks);
+  const jobId = randomUUID();
+  const session = await readSseJobSession();
+  const { userId } = session;
+  const strings = UI_STRINGS.COURSE_GENERATING;
+  if (session.accessToken && session.accessToken !== accessToken) {
+    throw new Error(strings.SESSION_CHANGED);
+  }
+  let reconnecting = false;
+
+  const start = async (
+    streamCallbacks: CourseStreamCallbacks | undefined,
+    signal?: AbortSignal,
+  ): Promise<string> => {
+    if (userId) {
+      const current = await readSseJobSession();
+      if (current.userId !== userId || !current.accessToken) {
+        throw new Error(strings.SESSION_CHANGED);
+      }
+      accessToken = current.accessToken;
+      await savePendingSseJob('course', userId, jobId);
+    }
+    if (signal?.aborted) {
+      await forgetCourseJob(userId, jobId);
+      throw new Error(strings.BACKGROUND_EXPIRED);
+    }
+    try {
+      const courseId = await createCourseStreamApi(
+        apiUrl,
+        accessToken,
+        payload,
+        streamCallbacks,
+        { signal, jobId },
+      );
+      await forgetCourseJob(userId, jobId);
+      return courseId;
+    } catch (error) {
+      if (
+        error instanceof CourseStreamError ||
+        (signal?.aborted && !(error instanceof ApiError))
+      ) {
+        reconnecting = true;
+        // Native expiration cancels the POST stream, so the GET needs a fresh signal.
+        return reconnectPendingCourseStream(
+          apiUrl,
+          accessToken,
+          userId,
+          jobId,
+          streamCallbacks,
+        );
+      }
+      await forgetCourseJob(userId, jobId);
+      throw error;
+    }
+  };
+
+  if (Platform.OS === 'web') return start(callbacks);
   const native = requireOptionalNativeModule<CourseBackgroundModule>(
     'YeoloCourseBackground',
   );
-  const strings = UI_STRINGS.COURSE_GENERATING;
   if (!native) throw new Error(strings.BACKGROUND_UNAVAILABLE);
 
-  const jobId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const controller = new AbortController();
   let expired = false;
   let completed = false;
@@ -84,14 +189,11 @@ export async function createBackgroundCourseStreamApi(
     }
     if (expired) throw new Error(strings.BACKGROUND_EXPIRED);
     logger.info('[CourseBackground] Started', jobId, Platform.OS, mode);
-    const courseId = await createCourseStreamApi(
-      apiUrl,
-      accessToken,
-      payload,
+    const courseId = await start(
       {
         onProgress: (event) => {
           callbacks?.onProgress?.(event);
-          // Report completed work from real server events, never from the visual progress animation.
+          if (expired) return;
           const units = event.step === 'GENERATING_COURSE' ? 1 : 0;
           void native
             .updateAsync(jobId, event.message, units, 2)
@@ -107,17 +209,17 @@ export async function createBackgroundCourseStreamApi(
           callbacks?.onComplete?.(event);
         },
       },
-      { signal: controller.signal },
+      controller.signal,
     );
     completed = true;
     return courseId;
   } catch (error) {
-    // Leaving the app is evidence of context, not proof of a server-side failure.
     if (
+      reconnecting &&
       wasBackgrounded &&
-      (expired ||
-        (error instanceof CourseStreamError &&
-          error.reason === 'connection_lost'))
+      !(error instanceof JobStreamTerminalError) &&
+      (error instanceof CourseStreamError ||
+        (error instanceof ApiError && error.status >= 500))
     ) {
       throw new CourseStreamError(
         500,
@@ -125,7 +227,6 @@ export async function createBackgroundCourseStreamApi(
         'background_interrupted',
       );
     }
-    if (expired) throw new Error(strings.BACKGROUND_EXPIRED);
     throw error;
   } finally {
     subscription.remove();

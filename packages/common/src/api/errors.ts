@@ -12,6 +12,9 @@ export class ApiError extends Error {
   }
 }
 
+/** A connected SSE stream reported that the server job ended unsuccessfully. */
+export class JobStreamTerminalError extends ApiError {}
+
 /** A server HTTP 426 requires an app update without clearing the user's session. */
 export class AppVersionMismatchError extends ApiError {
   constructor(

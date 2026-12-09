@@ -1,6 +1,6 @@
 /**
  * @file TasteAnalysisScreen.test.tsx
- * @description Verifies analysis layouts, limited access, shared re-entry and closed-screen completion isolation.
+ * @description Verifies photo analysis UI, limited access, shared re-entry, and SSE reconnect recovery.
  * @jest-environment-options {"customExportConditions":["node","node-addons"]}
  */
 import React from 'react';
@@ -15,6 +15,22 @@ import * as MediaLibrary from 'expo-media-library';
 import { http, HttpResponse } from 'msw';
 import { server } from './mocks/server';
 import { useTasteStore } from '@yeolo/common';
+import {
+  readPendingSseJob,
+  savePendingSseJob,
+} from '../src/services/sseJobStorage';
+
+const analysisEndpoint = '*/api/users/me/taste-profile/analysis';
+const jobEndpoint = `${analysisEndpoint}/:jobId/events`;
+const savedJobId = '550e8400-e29b-41d4-a716-446655440012';
+const analysisUser = 'analysis-user';
+
+function tasteEventStream(body: string): HttpResponse<string> {
+  return new HttpResponse(body, {
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
 // Keep MSW's HTTP body and the real SSE parser in the same stream realm.
 jest.mock('parse-sse', () => {
   Object.assign(globalThis, require('node:stream/web'));
@@ -58,8 +74,9 @@ describe('TasteAnalysisScreen UI & Progress', () => {
       .mock.calls.filter(([, name]) => name.startsWith('taste_analysis_'))
       .map(([, name, params]) => [name, params]);
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await AsyncStorage.clear();
     jest.replaceProperty(Platform, 'OS', 'android');
     useTasteStore.setState({ analyzeTaste: originalAnalyzeTaste });
     jest.useFakeTimers();
@@ -468,6 +485,157 @@ describe('TasteAnalysisScreen UI & Progress', () => {
       expect(screen.getByTestId('select-photos-again-button')).toBeTruthy(),
     );
     expect(mockOnFinish).not.toHaveBeenCalled();
+  });
+
+  it('분석 연결이 끊기면 저장한 시작 요청의 UUID로 GET을 호출하고 결과로 이동한다', async () => {
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId: analysisUser })],
+      ['accessToken', 'taste-token'],
+    ]);
+    const post = jest.fn();
+    const reconnect = jest.fn();
+    const encoder = new TextEncoder();
+    let finishReconnect!: () => void;
+    server.use(
+      http.post(analysisEndpoint, async ({ request }) => {
+        post(
+          request.headers.get('Idempotency-Key'),
+          await readPendingSseJob('taste', analysisUser),
+        );
+        return tasteEventStream(
+          'event: progress\ndata: {"step":"ANALYZING_PREFERENCE","message":"분석 중"}\n\n',
+        );
+      }),
+      http.get(jobEndpoint, ({ params, request }) => {
+        reconnect(
+          params.jobId,
+          request.headers.get('Accept'),
+          request.headers.get('Authorization'),
+        );
+        return new HttpResponse(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  'event: progress\ndata: {"step":"NEW_SERVER_STEP","message":"결과를 저장하고 있어요."}\n\n',
+                ),
+              );
+              finishReconnect = () => {
+                controller.enqueue(
+                  encoder.encode(
+                    'event: complete\ndata: {"status":200,"message":"완료","data":{"tasteProfileId":"reconnected-profile"}}\n\n',
+                  ),
+                );
+                controller.close();
+              };
+            },
+          }),
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }),
+    );
+
+    const screen = await render(
+      <TasteAnalysisScreen onFinish={mockOnFinish} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText('결과를 저장하고 있어요.')).toBeTruthy(),
+    );
+    expect(screen.queryByTestId('error-container')).toBeNull();
+    await act(async () => finishReconnect());
+    await waitFor(() =>
+      expect(screen.getByText('사용자 취향 분석 완료!')).toBeTruthy(),
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(mockOnFinish).toHaveBeenCalledWith('reconnected-profile');
+    const jobId = post.mock.calls[0][0];
+    expect(jobId).toMatch(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i);
+    expect(post.mock.calls).toEqual([[jobId, jobId]]);
+    expect(reconnect.mock.calls).toEqual([
+      [jobId, 'text/event-stream', 'Bearer taste-token'],
+    ]);
+    expect(screen.queryByTestId('error-container')).toBeNull();
+    expect(fetchPhotosWithExifData).toHaveBeenCalledTimes(1);
+    await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
+  });
+
+  it('재진입 시 저장한 작업이 없다는 응답을 표시하고 사진 수집이나 POST를 실행하지 않는다', async () => {
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId: analysisUser })],
+      ['accessToken', 'taste-token'],
+    ]);
+    await savePendingSseJob('taste', analysisUser, savedJobId);
+    const post = jest.fn();
+    const reconnect = jest.fn();
+    const message = '재연결할 작업을 찾을 수 없습니다.';
+    server.use(
+      http.post(analysisEndpoint, () => {
+        post();
+        return HttpResponse.json({ status: 500 }, { status: 500 });
+      }),
+      http.get(jobEndpoint, ({ params }) => {
+        reconnect(params.jobId);
+        return HttpResponse.json(
+          { status: 404, message, data: null },
+          { status: 404 },
+        );
+      }),
+    );
+
+    const screen = await render(
+      <TasteAnalysisScreen mode='limited' onFinish={mockOnFinish} />,
+    );
+    await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
+    expect(reconnect.mock.calls).toEqual([[savedJobId]]);
+    expect(post).not.toHaveBeenCalled();
+    expect(fetchPhotosWithExifData).not.toHaveBeenCalled();
+    expect(mockOnFinish).not.toHaveBeenCalled();
+    await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
+  });
+
+  it('재연결에 일시적으로 실패하면 다시 시도할 때 같은 GET으로 완료 상태를 받는다', async () => {
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId: analysisUser })],
+      ['accessToken', 'taste-token'],
+    ]);
+    await savePendingSseJob('taste', analysisUser, savedJobId);
+    const message = '서버 연결이 일시적으로 불가능합니다.';
+    const observedJobIds: string[] = [];
+    server.use(
+      http.get<{ jobId: string }>(jobEndpoint, ({ params }) => {
+        observedJobIds.push(params.jobId);
+        if (observedJobIds.length === 1) {
+          return HttpResponse.json(
+            { status: 500, message, data: null },
+            { status: 500 },
+          );
+        }
+        return tasteEventStream(
+          'event: complete\ndata: {"status":200,"message":"완료","data":{"tasteProfileId":"saved-profile"}}\n\n',
+        );
+      }),
+    );
+
+    const screen = await render(
+      <TasteAnalysisScreen onFinish={mockOnFinish} />,
+    );
+    await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
+    await expect(readPendingSseJob('taste', analysisUser)).resolves.toBe(
+      savedJobId,
+    );
+    await fireEvent.press(screen.getByTestId('retry-analysis-button'));
+    await waitFor(() =>
+      expect(screen.getByText('사용자 취향 분석 완료!')).toBeTruthy(),
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(mockOnFinish).toHaveBeenCalledWith('saved-profile');
+    expect(observedJobIds).toEqual([savedJobId, savedJobId]);
+    expect(fetchPhotosWithExifData).not.toHaveBeenCalled();
+    await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
   });
 
   it('제한 접근 분석이 서버 오류로 실패하면 과정 화면의 오류 없이 사진 선택 실패 화면을 보여준다', async () => {

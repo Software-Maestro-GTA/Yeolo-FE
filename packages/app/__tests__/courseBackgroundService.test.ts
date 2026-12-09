@@ -12,6 +12,7 @@ import {
   ApiError,
   CourseStreamError,
   createCourseStreamApi,
+  reconnectCourseGenerationStream,
   useCourseStore,
 } from '@yeolo/common';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -24,6 +25,7 @@ jest.mock('expo', () => ({ requireOptionalNativeModule: jest.fn() }));
 jest.mock('@yeolo/common', () => ({
   ...jest.requireActual('@yeolo/common'),
   createCourseStreamApi: jest.fn(),
+  reconnectCourseGenerationStream: jest.fn(),
 }));
 
 const payload = {
@@ -67,6 +69,10 @@ beforeEach(() => {
       return { remove: () => appStateListeners.delete(listener) };
     });
   useCourseStore.getState().resetCourseState();
+  void AsyncStorage.clear();
+  (reconnectCourseGenerationStream as jest.Mock).mockRejectedValue(
+    new CourseStreamError(500, 'reconnect failed', 'connection_lost'),
+  );
   native.startAsync.mockResolvedValue('foreground-service');
   native.updateAsync.mockResolvedValue(undefined);
   native.finishAsync.mockResolvedValue(undefined);
@@ -117,8 +123,12 @@ it.each([
     );
     await expect(pending).resolves.toBeNull();
     expect(useCourseStore.getState().errorReason).toBe(expectedReason);
-    if (!transportFailure)
+    if (transportFailure) {
+      expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+    } else {
+      expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
       expect(useCourseStore.getState().error).toBe('server generation failed');
+    }
     expect(appStateListeners.size).toBe(0);
 
     // A second foreground-only request must not inherit the first task's history.
@@ -139,6 +149,77 @@ it.each([
     expect(useCourseStore.getState().errorReason).toBeNull();
   },
 );
+
+it('reconnects a disconnected request with the saved start ID before reporting failure', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'owner' })],
+    ['accessToken', 'test-token'],
+  ]);
+  const jobKey = 'sse-job:course:owner';
+  (createCourseStreamApi as jest.Mock).mockImplementation(
+    async (_url, _token, _data, _callbacks, { jobId }) => {
+      expect(jobId).toMatch(/^[\da-f-]{36}$/);
+      expect(await AsyncStorage.getItem(jobKey)).toBe(jobId);
+      throw new CourseStreamError(500, 'connection lost', 'connection_lost');
+    },
+  );
+  (reconnectCourseGenerationStream as jest.Mock).mockImplementation(
+    async (_url, _token, jobId, callbacks) => {
+      expect(await AsyncStorage.getItem(jobKey)).toBe(jobId);
+      callbacks.onComplete(complete);
+      return complete.data.courseId;
+    },
+  );
+
+  await expect(
+    useCourseStore
+      .getState()
+      .createCourse(
+        'https://api.test',
+        payload,
+        'test-token',
+        createBackgroundCourseStreamApi,
+      ),
+  ).resolves.toBe(complete.data.courseId);
+
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+  expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
+  expect(await AsyncStorage.getItem(jobKey)).toBeNull();
+  expect(useCourseStore.getState().error).toBeNull();
+});
+
+it('reports an expired job after GET and clears its ID without another POST', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'owner' })],
+    ['accessToken', 'test-token'],
+  ]);
+  const jobKey = 'sse-job:course:owner';
+  (createCourseStreamApi as jest.Mock).mockRejectedValueOnce(
+    new CourseStreamError(500, 'initial connection lost', 'connection_lost'),
+  );
+  (reconnectCourseGenerationStream as jest.Mock).mockRejectedValueOnce(
+    new ApiError(404, '재연결할 작업을 찾을 수 없습니다.'),
+  );
+
+  await expect(
+    useCourseStore
+      .getState()
+      .createCourse(
+        'https://api.test',
+        payload,
+        'test-token',
+        createBackgroundCourseStreamApi,
+      ),
+  ).resolves.toBeNull();
+
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+  expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
+  expect(useCourseStore.getState()).toMatchObject({
+    error: '재연결할 작업을 찾을 수 없습니다.',
+    errorCode: 404,
+  });
+  expect(await AsyncStorage.getItem(jobKey)).toBeNull();
+});
 
 it('preserves success after leaving and returning to the app', async () => {
   let finish!: () => void;
@@ -184,6 +265,7 @@ it('sends no request until native background execution is actually granted', asy
     'test-token',
     payload,
   );
+  await waitFor(() => expect(native.startAsync).toHaveBeenCalled());
   expect(createCourseStreamApi).not.toHaveBeenCalled();
   ready();
   await expect(pending).resolves.toBe('background-course');
@@ -192,13 +274,46 @@ it('sends no request until native background execution is actually granted', asy
     'test-token',
     payload,
     expect.any(Object),
-    { signal: expect.any(Object) },
+    { signal: expect.any(Object), jobId: expect.any(String) },
   );
   expect(native.finishAsync).toHaveBeenCalledWith(
     native.startAsync.mock.calls[0][0],
     true,
   );
   expect(remove).toHaveBeenCalledTimes(1);
+});
+
+it('does not start a course for the next account while waiting for native execution', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'first-owner' })],
+    ['accessToken', 'first-token'],
+  ]);
+  let ready!: (mode: string) => void;
+  native.startAsync.mockImplementation(
+    () =>
+      new Promise<string>((resolve) => {
+        ready = resolve;
+      }),
+  );
+  const pending = createBackgroundCourseStreamApi(
+    'https://api.test',
+    'first-token',
+    payload,
+  );
+  const rejection = expect(pending).rejects.toThrow(
+    UI_STRINGS.COURSE_GENERATING.SESSION_CHANGED,
+  );
+  await waitFor(() => expect(native.startAsync).toHaveBeenCalled());
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'second-owner' })],
+    ['accessToken', 'second-token'],
+  ]);
+  ready('foreground-service');
+  await rejection;
+  expect(createCourseStreamApi).not.toHaveBeenCalled();
+  expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem('sse-job:course:first-owner')).toBeNull();
+  expect(await AsyncStorage.getItem('sse-job:course:second-owner')).toBeNull();
 });
 
 it('reports actual SSE stages and preserves the original callbacks', async () => {
@@ -254,8 +369,12 @@ it('aborts an expired request, ignores unrelated tasks, and releases the lease',
     UI_STRINGS.COURSE_GENERATING.BACKGROUND_INTERRUPTED_MESSAGE,
   );
   expire({ jobId: id });
-  await rejected;
   expect(signal.aborted).toBe(true);
+  expect(useCourseStore.getState().error).toBeNull();
+  expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
+  changeAppState('active');
+  await rejected;
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
   expect(native.finishAsync).toHaveBeenCalledWith(id, false);
   expect(remove).toHaveBeenCalledTimes(1);
   expect(appStateListeners.size).toBe(0);
@@ -379,6 +498,7 @@ it('logs one bounded failure for a background interruption and ignores duplicate
     await expect(result.current.mutateAsync(payload)).resolves.toBeNull();
     changeAppState('background');
     fail(new CourseStreamError(500, 'raw connection error', 'connection_lost'));
+    changeAppState('active');
     await expect(generation).resolves.toBeNull();
   });
 

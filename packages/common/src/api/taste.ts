@@ -1,44 +1,119 @@
 /**
  * @file taste.ts
- * @description Shared taste analysis API with terminal SSE completion, bounded idle waits, and profile retrieval (API-PREF-3, API-PREF-4).
+ * @description Shared taste analysis API with cancellable analysis and reconnection streams (API-PREF-3 and API-JOB-1), plus profile retrieval (API-PREF-4).
  */
-import {
-  assertCompatibleAppVersion,
-  createHttpClient,
-  getAcceptLanguage,
-  getAppVersion,
-} from './kyClient';
-import { parseServerSentEvents, type ServerSentEvent } from 'parse-sse';
+import { createHttpClient, getAcceptLanguage, getAppVersion } from './kyClient';
 import type {
   AnalyzeTastePayload,
   StreamCallbacks,
   TasteProfile,
   TasteProfileApiResponse,
 } from '../types/taste';
-import { ApiError } from './errors';
+import { ApiError, JobStreamTerminalError } from './errors';
+import { createJobSubscription, streamJobEvents } from './jobStream';
 import { logger } from '../utils/logger';
 
 export type { TasteProfileApiResponse } from '../types/taste';
 
-const TASTE_STREAM_IDLE_TIMEOUT_MS = 120_000;
+const TASTE_STREAM_FAILURE_MESSAGE =
+  '사진 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.';
 const TASTE_STREAM_TIMEOUT_MESSAGE =
   '취향 분석 응답이 지연되고 있어요. 잠시 후 다시 시도해 주세요.';
 
+export interface TasteStreamOptions {
+  signal?: AbortSignal;
+  jobId?: string;
+}
+
+/** Identifies a transport interruption before the taste job reports its outcome. */
+export class TasteStreamError extends ApiError {
+  readonly reason = 'connection_lost';
+}
+
+async function readTasteStream(
+  request: (signal: AbortSignal) => Promise<Response>,
+  callbacks: StreamCallbacks,
+  signal: AbortSignal | undefined,
+  responseFormat: 'legacy-taste' | 'subscription',
+): Promise<string> {
+  const events = streamJobEvents(request, {
+    signal,
+    responseFormat,
+    failureMessage:
+      responseFormat === 'subscription'
+        ? '취향 분석에 다시 연결할 수 없습니다.'
+        : TASTE_STREAM_FAILURE_MESSAGE,
+    timeoutMessage: TASTE_STREAM_TIMEOUT_MESSAGE,
+    connectionError: (status, message) => new TasteStreamError(status, message),
+  });
+  const legacy = responseFormat === 'legacy-taste';
+
+  for await (const { type, data } of events) {
+    if (type === 'error') {
+      throw new JobStreamTerminalError(
+        data.status || 500,
+        data.message || TASTE_STREAM_FAILURE_MESSAGE,
+      );
+    }
+    if (
+      (type === 'progress' || legacy) &&
+      typeof data.step === 'string' &&
+      typeof data.message === 'string'
+    ) {
+      callbacks.onProgress?.({ step: data.step, message: data.message });
+    }
+
+    const tasteProfileId = legacy
+      ? data.data?.tasteProfileId ||
+        data.tasteProfileId ||
+        data.data?.id ||
+        data.id
+      : data.data?.tasteProfileId;
+    if (type === 'complete' || (legacy && tasteProfileId)) {
+      const status = legacy ? (data.status ?? 200) : data.status;
+      if (status !== 200) {
+        throw new JobStreamTerminalError(
+          status || 500,
+          data.message || TASTE_STREAM_FAILURE_MESSAGE,
+        );
+      }
+      if (typeof tasteProfileId !== 'string' || !tasteProfileId.trim()) {
+        throw new JobStreamTerminalError(
+          400,
+          '성향 분석 중 Profile ID를 수신하지 못했습니다.',
+        );
+      }
+      callbacks.onComplete?.({
+        status,
+        message: data.message || '행동 데이터 기반 취향 분석 생성 성공',
+        data: { tasteProfileId },
+      });
+      return tasteProfileId;
+    }
+  }
+
+  throw new TasteStreamError(
+    400,
+    '성향 분석 중 Profile ID를 수신하지 못했습니다.',
+  );
+}
+
 /**
- * Initiates the taste preference analysis SSE stream based on photo metadata (API-PREF-3).
- *
+ * Starts a taste analysis stream based on photo metadata (API-PREF-3).
  * @param apiUrl Base backend URL
  * @param accessToken User JWT access token
  * @param payload Photo metadata array
  * @param callbacks Event listeners for stream updates
- * @returns The profile ID as soon as a successful completion event is received
- * @throws ApiError for server rejection, missing completion, or an idle timeout
+ * @param options Optional owner cancellation and job ID sent as Idempotency-Key
+ * @returns The generated profile ID
+ * @throws ApiError for rejection and TasteStreamError for connection loss
  */
-export async function analyzeTastePreferenceStream(
+export function analyzeTastePreferenceStream(
   apiUrl: string,
   accessToken: string,
   payload: AnalyzeTastePayload,
   callbacks: StreamCallbacks,
+  options?: TasteStreamOptions,
 ): Promise<string> {
   logger.info(
     '[TasteAPI] analyzeTastePreferenceStream request, images count:',
@@ -50,11 +125,9 @@ export async function analyzeTastePreferenceStream(
     'Accept-Language': getAcceptLanguage(),
     'Content-Type': 'application/json',
     ...(appVersion ? { 'X-App-Version': appVersion } : {}),
+    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    ...(options?.jobId ? { 'Idempotency-Key': options.jobId } : {}),
   };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  }
-
   const requestBody: AnalyzeTastePayload = {
     images: (payload.images || []).map((img) => ({
       sourceImageId: img.sourceImageId,
@@ -64,110 +137,47 @@ export async function analyzeTastePreferenceStream(
     })),
   };
 
-  const controller = new AbortController();
-  let reader: ReadableStreamDefaultReader<ServerSentEvent> | undefined;
-  const waitForResponse = async <T>(pending: Promise<T>): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new ApiError(504, TASTE_STREAM_TIMEOUT_MESSAGE));
-      }, TASTE_STREAM_IDLE_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([pending, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  try {
-    const response = await waitForResponse(
+  return readTasteStream(
+    (signal) =>
       fetch(`${normalizedUrl}/api/users/me/taste-profile/analysis`, {
         method: 'POST',
         headers,
         body: JSON.stringify(requestBody),
-        signal: controller.signal,
+        signal,
       }),
-    );
+    callbacks,
+    options?.signal,
+    'legacy-taste',
+  );
+}
 
-    if (!response.ok) {
-      let errorStatus = response.status;
-      let errorMessage =
-        '사진 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.';
-      let errorBody: unknown = null;
-      try {
-        errorBody = await waitForResponse(response.json());
-      } catch (error) {
-        if (error instanceof ApiError) throw error;
-        // An unreadable error body uses the HTTP status and fallback message.
-      }
-      await assertCompatibleAppVersion(response.status, errorBody);
-      const parsedError = errorBody as {
-        status?: number;
-        message?: string;
-      } | null;
-      if (parsedError?.status) errorStatus = parsedError.status;
-      if (parsedError?.message) errorMessage = parsedError.message;
-      throw new ApiError(errorStatus, errorMessage);
-    }
-
-    reader = parseServerSentEvents(response).getReader();
-    while (true) {
-      const { done, value: event } = await waitForResponse(reader.read());
-      if (done) break;
-      if (!event.data) continue;
-
-      let parsed;
-      try {
-        parsed = JSON.parse(event.data);
-      } catch (error) {
-        logger.error('[TasteAPI] Error parsing SSE event data:', error);
-        continue;
-      }
-      if (!parsed || typeof parsed !== 'object') continue;
-      const extractedId =
-        parsed.data?.tasteProfileId ||
-        parsed.tasteProfileId ||
-        parsed.data?.id ||
-        parsed.id;
-
-      if (event.type === 'progress' || parsed.step) {
-        callbacks.onProgress?.(parsed);
-      }
-
-      if (event.type === 'complete' || extractedId) {
-        if (parsed.status !== undefined && parsed.status !== 200) {
-          throw new ApiError(
-            parsed.status || 500,
-            parsed.message ||
-              '사진 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.',
-          );
-        }
-        if (typeof extractedId !== 'string' || !extractedId.trim()) {
-          throw new ApiError(
-            400,
-            '성향 분석 중 Profile ID를 수신하지 못했습니다.',
-          );
-        }
-        callbacks.onComplete?.(parsed);
-        return extractedId;
-      }
-    }
-
-    logger.error('[TasteAPI] Stream completed without tasteProfileId');
-    throw new ApiError(400, '성향 분석 중 Profile ID를 수신하지 못했습니다.');
-  } finally {
-    // Cleanup must not wait for server EOF or replace an already completed result.
-    if (reader) {
-      try {
-        void reader.cancel().catch(() => undefined);
-        reader.releaseLock();
-      } catch (error) {
-        logger.warn('[TasteAPI] Could not release the analysis reader:', error);
-      }
-    }
-    controller.abort();
-  }
+/**
+ * Subscribes to a taste analysis job identified by the original Idempotency-Key (API-JOB-1).
+ * @param apiUrl Base backend URL
+ * @param accessToken User JWT access token
+ * @param jobId UUID sent when starting analysis
+ * @param callbacks Event listeners for progress and completion
+ * @param options Optional owner cancellation signal
+ * @returns The generated profile ID, including a replayed completion
+ * @throws ApiError for rejection and TasteStreamError for connection loss
+ */
+export function reconnectTasteAnalysisStream(
+  apiUrl: string,
+  accessToken: string,
+  jobId: string,
+  callbacks: StreamCallbacks,
+  options?: Pick<TasteStreamOptions, 'signal'>,
+): Promise<string> {
+  return readTasteStream(
+    createJobSubscription(
+      apiUrl,
+      accessToken,
+      `api/users/me/taste-profile/analysis/${encodeURIComponent(jobId)}/events`,
+    ),
+    callbacks,
+    options?.signal,
+    'subscription',
+  );
 }
 
 /**
