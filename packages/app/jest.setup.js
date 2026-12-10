@@ -3,6 +3,19 @@
  * @description Global native-module mocks for isolated @yeolo/app Jest tests.
  */
 
+jest.mock('@react-native-firebase/messaging', () => ({
+  AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2 },
+  getMessaging: jest.fn(() => ({})),
+  getInitialNotification: jest.fn().mockResolvedValue(null),
+  onNotificationOpenedApp: jest.fn(() => jest.fn()),
+  onTokenRefresh: jest.fn(() => jest.fn()),
+  getToken: jest.fn(),
+  deleteToken: jest.fn().mockResolvedValue(undefined),
+  isDeviceRegisteredForRemoteMessages: jest.fn(() => true),
+  registerDeviceForRemoteMessages: jest.fn().mockResolvedValue(undefined),
+  requestPermission: jest.fn().mockResolvedValue(1),
+}));
+
 jest.mock('expo-crypto', () => ({ randomUUID: require('crypto').randomUUID }));
 
 // Native decoding and cache hits are verified in the simulator, not by Jest.

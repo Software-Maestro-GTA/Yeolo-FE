@@ -4,6 +4,11 @@
  */
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  getInitialNotification,
+  onNotificationOpenedApp,
+  type RemoteMessage,
+} from '@react-native-firebase/messaging';
 import { useCourseStore } from '@yeolo/common';
 import { BackHandler, Platform, PanResponder } from 'react-native';
 import { fireEvent, waitFor, act } from '@testing-library/react-native';
@@ -203,6 +208,80 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
     login: jest.fn(),
     logout: jest.fn(),
   };
+
+  describe('course completion push', () => {
+    const userId = 'push-account';
+    const courseId = '08d76c1d-1029-4f8d-96e4-a487d1255e40';
+    const notification: RemoteMessage = {
+      messageId: 'course-push-message',
+      fcmOptions: {},
+      data: { type: 'course_generation_completed', userId, courseId },
+    };
+    const signedIn = { ...mockAuthContext, user: { userId } } as any;
+
+    it('opens the tapped course after cold-start authentication is restored', async () => {
+      jest.mocked(getInitialNotification).mockResolvedValueOnce(notification);
+      const ui = await render(
+        <AuthContext.Provider
+          value={{
+            ...signedIn,
+            user: null,
+            isLoading: true,
+            isAuthenticated: false,
+          }}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(ui.queryByText(`CourseDetailScreen: ${courseId}`)).toBeNull();
+
+      await ui.rerender(
+        <AuthContext.Provider value={signedIn}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(
+        await ui.findByText(`CourseDetailScreen: ${courseId}`),
+      ).toBeTruthy();
+      await fireEvent.press(ui.getByText('Detail Back'));
+      expect(ui.getByText('Create Course')).toBeTruthy();
+    });
+
+    it('opens only a valid course push belonging to the signed-in account', async () => {
+      let open: (message: RemoteMessage) => void = () => {};
+      const unsubscribe = jest.fn();
+      jest
+        .mocked(onNotificationOpenedApp)
+        .mockImplementationOnce((_messaging, listener) => {
+          open = listener;
+          return unsubscribe;
+        });
+      const ui = await render(
+        <AuthContext.Provider value={signedIn}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+
+      await act(async () => {
+        open({
+          ...notification,
+          messageId: 'other-owner-push',
+          data: { ...notification.data, userId: 'other' },
+        });
+        open({
+          ...notification,
+          data: { ...notification.data, courseId: 'invalid' },
+        });
+      });
+      expect(ui.queryByText(`CourseDetailScreen: ${courseId}`)).toBeNull();
+
+      await act(async () => open(notification));
+      expect(
+        await ui.findByText(`CourseDetailScreen: ${courseId}`),
+      ).toBeTruthy();
+      await ui.unmount();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it('restores the signed-in account’s pending course into the status card', async () => {
     const userId = 'resume-course-owner';

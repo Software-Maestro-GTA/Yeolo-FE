@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const path = require('node:path');
 const { withBuildProperties } = require('expo-build-properties');
+const withCoursePushScene = require('../withCoursePushScene');
 const { expo } = require('../../app.json');
 
 // Firebase inserts its initialization between the two legacy startup statements.
@@ -55,14 +56,15 @@ class AppDelegate: ExpoAppDelegate {
 }
 `;
 
-async function migrate(contents = appDelegate, infoPlist = {}) {
+async function migrate(contents = appDelegate, infoPlist = {}, push = false) {
   const [, options] = expo.plugins.find(
     (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-build-properties',
   );
-  const config = withBuildProperties(
+  let config = withBuildProperties(
     { ...expo, _internal: { projectRoot: path.resolve(__dirname, '../..') } },
     options,
   );
+  if (push) config = withCoursePushScene(config);
   const runMod = async (name, modResults) =>
     config.mods?.ios?.[name]
       ? (await config.mods.ios[name]({ ...config, modResults, modRequest: {} }))
@@ -130,4 +132,29 @@ test('repeated prebuilds preserve scene registration and unrelated permission se
   for (const [key, value] of Object.entries(originalPlist)) {
     assert.deepEqual(second.plist[key], value);
   }
+});
+
+test('cold-start notification forwarding preserves the Expo scene across repeated prebuilds', async () => {
+  const native = await migrate(appDelegate, {}, true);
+  assert.equal(
+    native.plist.UIApplicationSceneManifest.UISceneConfigurations
+      .UIWindowSceneSessionRoleApplication[0].UISceneDelegateClassName,
+    'YeoloCoursePushSceneDelegate',
+  );
+  assert.match(
+    native.source,
+    /class YeoloCoursePushSceneDelegate: ExpoAppSceneDelegate/,
+  );
+  assert.match(native.source, /connectionOptions\.notificationResponse/);
+  assert.match(native.source, /didReceive: response/);
+  assert.match(
+    native.source,
+    /super\.scene\(scene, willConnectTo: session, options: connectionOptions\)/,
+  );
+  const repeated = await migrate(
+    native.source,
+    structuredClone(native.plist),
+    true,
+  );
+  assert.deepEqual(repeated, native);
 });

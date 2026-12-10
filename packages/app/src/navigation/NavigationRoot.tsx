@@ -39,6 +39,10 @@ import { InfoDialog } from '../components/common/InfoDialog';
 import { CourseGenerationStatusCard } from '../components/course/CourseGenerationStatusCard';
 import { useCourseGenerationProgress } from '../hooks/useCourseGenerationProgress';
 import { COURSE_LIST_QUERY_KEY } from '../hooks/queries/useCourseListQuery';
+import {
+  listenForCourseNotificationOpens,
+  type CourseNotificationOpen,
+} from '../services/courseCompletionPush';
 import { reconnectPendingCourseStream } from '../services/courseBackgroundService';
 import {
   readPendingSseJob,
@@ -189,6 +193,8 @@ export function NavigationRoot({
   const [recommendedDestination, setRecommendedDestination] =
     useState<CourseCreateScreenProps['recommendedDestination']>();
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [courseNotificationOpen, setCourseNotificationOpen] =
+    useState<CourseNotificationOpen | null>(null);
   const [showCourseInterruptionNotice, setShowCourseInterruptionNotice] =
     useState(false);
   const [selectedShareToken, setSelectedShareToken] =
@@ -438,6 +444,38 @@ export function NavigationRoot({
     auth?.hasCompletedOnboarding,
     selectedShareToken,
   ]);
+
+  useEffect(
+    () => listenForCourseNotificationOpens(setCourseNotificationOpen),
+    [],
+  );
+
+  useEffect(() => {
+    if (!recoveryUserId || !courseNotificationOpen) return;
+    setCourseNotificationOpen(null);
+    if (courseNotificationOpen.userId !== recoveryUserId) return;
+
+    const current = navStateRef.current;
+    if (
+      current.step === NAV_STEPS.COURSE_DETAIL &&
+      selectedCourseId === courseNotificationOpen.courseId
+    ) {
+      return;
+    }
+    const previous = current.step;
+    const nextHistory =
+      previous &&
+      previous !== NAV_STEPS.COURSE_DETAIL &&
+      !NON_HISTORY_STEPS.includes(previous)
+        ? [...current.history, previous]
+        : current.history;
+    setSelectedCourseId(courseNotificationOpen.courseId);
+    setSelectedShareToken('');
+    commitNavigation(
+      NAV_STEPS.COURSE_DETAIL,
+      nextHistory.length ? nextHistory : [rootStep()],
+    );
+  }, [courseNotificationOpen, recoveryUserId, selectedCourseId]);
 
   useEffect(() => {
     if (!recoveryUserId) return;

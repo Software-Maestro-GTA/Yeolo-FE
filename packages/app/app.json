@@ -59,7 +59,7 @@
         {
           "ios": {
             "enableSceneSupport": true,
-            "forceStaticLinking": ["RNFBApp", "RNFBAnalytics"],
+            "forceStaticLinking": ["RNFBApp", "RNFBAnalytics", "RNFBMessaging"],
             "usePrecompiledModules": false,
             "useFrameworks": "static"
           },

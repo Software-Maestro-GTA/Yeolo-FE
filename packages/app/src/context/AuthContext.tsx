@@ -31,6 +31,10 @@ import {
   clearLocalSession,
 } from '../services';
 import { APP_CONFIG } from '../constants';
+import {
+  registerCoursePushDevice,
+  revokeCoursePushDevice,
+} from '../services/courseCompletionPush';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 
 import {
@@ -136,6 +140,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     syncAnalyticsUserId(user?.userId);
   }, [syncAnalyticsUserId, user?.userId]);
 
+  const pushUserId = isAuthenticated ? user?.userId : undefined;
+  useEffect(() => {
+    if (pushUserId) return registerCoursePushDevice(pushUserId);
+  }, [pushUserId]);
+
   const setOnboardingStatus = useCallback((status: boolean | null) => {
     onboardingStatus.current = status;
     if (status !== true) pendingTutorialCompletion.current = null;
@@ -192,6 +201,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     });
 
     const unsubscribe = onUnauthorized(() => {
+      revokeCoursePushDevice();
       clearPrivateQueries();
       logger.info(
         '[AuthContext] Received 401 Unauthorized event. Resetting auth state...',
@@ -381,6 +391,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
 
   const logout = useCallback(async () => {
     logger.info('[AuthContext] Executing logout...');
+    revokeCoursePushDevice();
     clearPrivateQueries();
     try {
       await logoutUser();
@@ -404,6 +415,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
 
   const resetAuthState = useCallback(async () => {
     logger.info('[AuthContext] Resetting local auth state without API call...');
+    revokeCoursePushDevice();
     clearPrivateQueries();
     await signOutGoogle();
     await AsyncStorage.multiRemove(SESSION_STORAGE_KEYS);

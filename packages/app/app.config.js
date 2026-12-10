@@ -1,6 +1,6 @@
 /**
  * @file app.config.js
- * @description Expo environment configuration and iOS background course generation capabilities.
+ * @description Expo configuration for Firebase push and native background course generation.
  */
 
 module.exports = ({ config }) => {
@@ -28,6 +28,7 @@ module.exports = ({ config }) => {
     plugins: [
       ...(config.plugins || []),
       'expo-apple-authentication',
+      './scripts/withCoursePushScene',
       [
         'react-native-maps',
         {
@@ -51,6 +52,12 @@ module.exports = ({ config }) => {
           apiKey: googleMapsApiKey,
         },
       },
+      permissions: [
+        ...new Set([
+          ...(config.android?.permissions || []),
+          'android.permission.POST_NOTIFICATIONS',
+        ]),
+      ],
       googleServicesFile: androidGoogleServices,
     },
     ios: {
@@ -64,6 +71,7 @@ module.exports = ({ config }) => {
       entitlements: {
         ...config.ios?.entitlements,
         'com.apple.developer.applesignin': ['Default'],
+        'aps-environment': 'production',
       },
       googleServicesFile: iosGoogleServices,
       infoPlist: {
