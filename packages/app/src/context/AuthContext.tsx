@@ -13,9 +13,10 @@ import React, {
   useMemo,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutationState, useQueryClient } from '@tanstack/react-query';
 import {
   type User,
+  type UpdateUserProfilePayload,
   analyticsService,
   logger,
   setTokenGetter,
@@ -51,7 +52,7 @@ export interface AuthContextType {
   isLoading: boolean;
   recentCourseId?: string | null;
   hasCompletedOnboarding?: boolean | null;
-  setRecentCourseId?: (id: string | null) => void;
+  setRecentCourseId?: React.Dispatch<React.SetStateAction<string | null>>;
   setHasCompletedOnboarding?: (
     completed: boolean,
     method?: OnboardingMethod,
@@ -73,7 +74,7 @@ export interface AuthContextType {
   }>;
   logout: () => void;
   resetAuthState?: () => Promise<void>;
-  updateUser?: (updatedFields: Partial<User>) => void;
+  updateUser?: (updatedFields: Partial<User>, expectedUserId?: string) => void;
 }
 
 const SESSION_STORAGE_KEYS = [
@@ -91,6 +92,14 @@ const PUBLIC_QUERY_KEYS = new Set([
   'destination-search',
   'shareLinkDetail',
 ]);
+
+const PROFILE_UPDATE_MUTATION_KEY = ['update-user-profile'] as const;
+
+/** Scopes a pending profile save to the account that submitted it. */
+export const getProfileUpdateMutationKey = (userId?: string) => [
+  ...PROFILE_UPDATE_MUTATION_KEY,
+  userId,
+];
 
 export const AuthContext = createContext<AuthContextType | undefined>(
   undefined,
@@ -426,11 +435,41 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     setOnboardingStatus(null);
   }, [clearPrivateQueries, setOnboardingStatus]);
 
-  const updateUser = useCallback((updatedFields: Partial<User>) => {
-    setUser((prevUser) =>
-      prevUser ? { ...prevUser, ...updatedFields } : null,
-    );
-  }, []);
+  const updateUser = useCallback(
+    (updatedFields: Partial<User>, expectedUserId?: string) => {
+      setUser((currentUser) =>
+        currentUser &&
+        (!expectedUserId || expectedUserId === currentUser.userId)
+          ? { ...currentUser, ...updatedFields }
+          : currentUser,
+      );
+    },
+    [],
+  );
+
+  const pendingPhotos = useMutationState({
+    filters: { mutationKey: PROFILE_UPDATE_MUTATION_KEY, status: 'pending' },
+    select: (mutation) => ({
+      userId: mutation.options.mutationKey?.[1],
+      image: (mutation.state.variables as UpdateUserProfilePayload | undefined)
+        ?.profileImage,
+    }),
+  });
+  const pendingPhoto = pendingPhotos
+    .filter(
+      (photo) =>
+        photo.userId === user?.userId &&
+        typeof photo.image === 'string' &&
+        photo.image,
+    )
+    .at(-1)?.image;
+  const displayedUser = useMemo(
+    () =>
+      user && typeof pendingPhoto === 'string'
+        ? { ...user, profileImageUrl: pendingPhoto }
+        : user,
+    [user, pendingPhoto],
+  );
 
   const isLoading =
     isRestoring || googleLoginPending || appleLoginPending || logoutPending;
@@ -438,7 +477,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
   const contextValue = useMemo<AuthContextType>(
     () => ({
       isAuthenticated,
-      user,
+      user: displayedUser,
       isLoading,
       recentCourseId,
       hasCompletedOnboarding,
@@ -452,7 +491,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     }),
     [
       isAuthenticated,
-      user,
+      displayedUser,
       isLoading,
       recentCourseId,
       hasCompletedOnboarding,

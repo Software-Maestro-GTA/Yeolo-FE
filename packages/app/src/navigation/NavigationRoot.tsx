@@ -887,7 +887,9 @@ export function NavigationRoot({
           <MainLayout currentTab={NAV_TABS.EXPLORE} onTabPress={handleTabPress}>
             <CourseListScreen
               onDeleted={(courseId) => {
-                if (selectedCourseId === courseId) setSelectedCourseId('');
+                setSelectedCourseId((current) =>
+                  current === courseId ? '' : current,
+                );
               }}
               onBack={() => navigateTo(NAV_STEPS.HOME)}
               onSelectCourse={(courseId) => {

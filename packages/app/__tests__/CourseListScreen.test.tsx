@@ -3,9 +3,10 @@
  * @description Unit and integration tests for CourseListScreen and CourseDeleteModal matching Figma UI specifications.
  */
 import React from 'react';
-import { AccessibilityInfo, Animated } from 'react-native';
+import { AccessibilityInfo, Animated, Text } from 'react-native';
 import { fireEvent, waitFor, act } from '@testing-library/react-native';
 import { CourseListScreen } from '../src/screens/CourseListScreen';
+import { useCourseListQuery } from '../src/hooks/queries/useCourseListQuery';
 import * as commonApi from '@yeolo/common';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { renderWithQueryClient as render } from './test-utils';
@@ -249,22 +250,65 @@ describe('CourseListScreen UI v3 목록 및 삭제', () => {
     );
   });
 
-  it('삭제 실패 시 카드와 저장값을 유지하며 같은 확인 창에서 다시 시도할 수 있다', async () => {
+  it('응답 전에 코스를 숨기고 실패하면 카드 순서와 확인 창을 복구한다', async () => {
     await AsyncStorage.setItem('recentCourseId', 'course-uuid-1');
+    let rejectDelete!: (error: Error) => void;
     const deletion = jest
       .spyOn(commonApi, 'deleteCourseApi')
-      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectDelete = reject;
+          }),
+      )
       .mockResolvedValueOnce(undefined);
     const onDeleted = jest.fn();
-    const screen = await render(<CourseListScreen onDeleted={onDeleted} />);
+    let refetchList!: () => Promise<unknown>;
+    const OtherList = () => {
+      const { data, refetch } = useCourseListQuery();
+      refetchList = refetch;
+      return (
+        <Text testID='shared-course-list'>
+          {data?.map((course) => course.courseId).join(',')}
+        </Text>
+      );
+    };
+    const screen = await render(
+      <>
+        <CourseListScreen onDeleted={onDeleted} />
+        <OtherList />
+      </>,
+    );
     await screen.findByTestId('course-card-course-uuid-1');
     await fireEvent.press(screen.getByTestId('toggle-course-edit'));
     await fireEvent.press(screen.getByTestId('delete-course-course-uuid-1'));
     await fireEvent.press(screen.getByTestId('btn-confirm-delete'));
-    await screen.findByText('offline');
-    expect(screen.getByTestId('course-card-course-uuid-1')).toBeTruthy();
+    await waitFor(() => expect(deletion).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('course-delete-modal-card')).toBeNull();
+    expect(screen.queryByTestId('course-card-course-uuid-1')).toBeNull();
+    expect(screen.getByTestId('course-card-course-uuid-2')).toBeTruthy();
+    await act(async () => {
+      await refetchList();
+    });
+    expect(screen.getByTestId('shared-course-list')).toHaveTextContent(
+      /^course-uuid-2$/,
+    );
+    expect(screen.queryByTestId('course-card-course-uuid-1')).toBeNull();
+    expect(await AsyncStorage.getItem('recentCourseId')).toBe('course-uuid-1');
+
+    await act(async () =>
+      rejectDelete(new commonApi.ApiError(403, '삭제 권한이 없어요')),
+    );
+    await screen.findByText('삭제 권한이 없어요');
+    expect(
+      screen.getAllByTestId(/^course-card-/).map((card) => card.props.testID),
+    ).toEqual(['course-card-course-uuid-1', 'course-card-course-uuid-2']);
+    expect(screen.getByTestId('shared-course-list')).toHaveTextContent(
+      'course-uuid-1,course-uuid-2',
+    );
     expect(onDeleted).not.toHaveBeenCalled();
     expect(await AsyncStorage.getItem('recentCourseId')).toBe('course-uuid-1');
+
     await fireEvent.press(screen.getByTestId('btn-confirm-delete'));
     await waitFor(() =>
       expect(onDeleted).toHaveBeenCalledWith('course-uuid-1'),
@@ -293,7 +337,7 @@ describe('CourseListScreen UI v3 목록 및 삭제', () => {
     await fireEvent.press(screen.getByTestId('empty-create-button'));
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
-  it('삭제 요청 중에는 중복 확인과 닫기를 막는다', async () => {
+  it('삭제 요청 중에는 확인 창을 닫고 다른 삭제를 막는다', async () => {
     let finishDelete!: () => void;
     const deletion = jest.spyOn(commonApi, 'deleteCourseApi').mockReturnValue(
       new Promise<void>((resolve) => {
@@ -306,20 +350,16 @@ describe('CourseListScreen UI v3 목록 및 삭제', () => {
     await fireEvent.press(screen.getByTestId('delete-course-course-uuid-1'));
     await fireEvent.press(screen.getByTestId('btn-confirm-delete'));
     await waitFor(() => expect(deletion).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(
-        screen.getByTestId('btn-confirm-delete').props.accessibilityState
-          .disabled,
-      ).toBe(true),
-    );
-    await fireEvent.press(screen.getByTestId('btn-confirm-delete'));
-    await fireEvent.press(screen.getByTestId('btn-cancel-delete'));
+    expect(screen.queryByTestId('course-delete-modal-card')).toBeNull();
+    expect(screen.getByTestId('delete-course-course-uuid-2')).toBeDisabled();
+    await fireEvent.press(screen.getByTestId('delete-course-course-uuid-2'));
     expect(deletion).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('course-delete-modal-card')).toBeTruthy();
+    expect(screen.queryByTestId('course-delete-modal-card')).toBeNull();
     await act(async () => finishDelete());
     await waitFor(() =>
-      expect(screen.queryByTestId('course-delete-modal-card')).toBeNull(),
+      expect(screen.getByTestId('delete-course-course-uuid-2')).toBeEnabled(),
     );
+    expect(screen.queryByTestId('course-card-course-uuid-1')).toBeNull();
   });
 
   it('목록 오류 뒤 재시도로 실제 코스를 다시 표시한다', async () => {

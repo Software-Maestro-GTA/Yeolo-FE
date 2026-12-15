@@ -70,7 +70,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const displayName = user?.displayName || '';
   const email = user?.email || '';
   const avatarUrl =
-    (user as any)?.photoUrl || (user as any)?.profileImageUrl || undefined;
+    user?.profileImageUrl || (user as { photoUrl?: string } | null)?.photoUrl;
 
   const [showTermsModal, setShowTermsModal] = React.useState<boolean>(false);
   const [termsModalType, setTermsModalType] = React.useState<

@@ -79,20 +79,23 @@ export const ProfileInputScreen: React.FC<ProfileInputScreenProps> = ({
     user?.displayName || '',
   );
   const email = user?.email || UI_STRINGS.PROFILE_INPUT.EMAIL_PLACEHOLDER;
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(
-    (user as any)?.profileImageUrl || (user as any)?.photoUrl || null,
-  );
+  const [avatarDraft, setAvatarDraft] = useState<string | null>();
+  const avatarUrl =
+    avatarDraft === undefined
+      ? user?.profileImageUrl ||
+        (user as { photoUrl?: string } | null)?.photoUrl ||
+        null
+      : avatarDraft;
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [showAvatarSheet, setShowAvatarSheet] = useState<boolean>(false);
 
   useEffect(() => {
-    if (user) {
-      setDisplayName(user.displayName || '');
-      setAvatarUrl(
-        (user as any)?.profileImageUrl || (user as any)?.photoUrl || null,
-      );
-    }
-  }, [user]);
+    setDisplayName(user?.displayName || '');
+  }, [user?.userId, user?.displayName]);
+
+  useEffect(() => {
+    setAvatarDraft(undefined);
+  }, [user?.userId]);
 
   const updateProfileMutation = useUpdateUserProfileMutation();
 
@@ -118,19 +121,13 @@ export const ProfileInputScreen: React.FC<ProfileInputScreenProps> = ({
     trackButtonClick('btn_save_profile_input', 'Save Profile Input');
 
     try {
-      const result = await updateProfileMutation.mutateAsync({
+      await updateProfileMutation.mutateAsync({
         displayName: displayName.trim() || null,
-        profileImage: avatarUrl || null,
+        profileImage: avatarDraft ?? null,
       });
 
-      if (result?.data?.user && auth?.updateUser) {
-        auth.updateUser({
-          displayName: result.data.user.displayName || displayName.trim(),
-          profileImageUrl: result.data.user.profileImageUrl,
-        });
-      }
-
       if (!mounted.current) return;
+      setAvatarDraft(undefined);
 
       if (onSaveSuccess) {
         onSaveSuccess();
@@ -152,6 +149,7 @@ export const ProfileInputScreen: React.FC<ProfileInputScreenProps> = ({
       );
     } catch (err: any) {
       if (!mounted.current) return;
+      setAvatarDraft(undefined);
       Alert.alert(
         UI_STRINGS.PROFILE_INPUT.ERROR_TITLE,
         err?.message || UI_STRINGS.PROFILE_INPUT.UPDATE_FAILED_MESSAGE,
@@ -177,7 +175,7 @@ export const ProfileInputScreen: React.FC<ProfileInputScreenProps> = ({
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAvatarUrl(result.assets[0].uri);
+        setAvatarDraft(result.assets[0].uri);
       }
     } catch (error: any) {
       Alert.alert(
@@ -222,7 +220,8 @@ export const ProfileInputScreen: React.FC<ProfileInputScreenProps> = ({
             accessibilityRole='button'
             accessibilityLabel={UI_STRINGS.PROFILE_INPUT.AVATAR_ALERT_TITLE}
             activeOpacity={0.85}
-            onPress={handleChangeAvatar}>
+            onPress={handleChangeAvatar}
+            disabled={updateProfileMutation.isPending}>
             {avatarUrl ? (
               <CachedImage
                 source={{ uri: avatarUrl }}
@@ -313,7 +312,7 @@ export const ProfileInputScreen: React.FC<ProfileInputScreenProps> = ({
         visible={showAvatarSheet}
         onClose={() => setShowAvatarSheet(false)}
         onSelectGallery={handlePickImageFromGallery}
-        onResetDefault={() => setAvatarUrl(null)}
+        onResetDefault={() => setAvatarDraft(null)}
       />
     </KeyboardAvoidingView>
   );
