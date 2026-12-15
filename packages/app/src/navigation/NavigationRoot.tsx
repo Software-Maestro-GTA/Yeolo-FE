@@ -43,6 +43,7 @@ import {
   listenForCourseNotificationOpens,
   type CourseNotificationOpen,
 } from '../services/courseCompletionPush';
+import { cancelSseJobs } from '../services/sseRecovery';
 import { reconnectPendingCourseStream } from '../services/courseBackgroundService';
 import {
   readPendingSseJob,
@@ -476,6 +477,12 @@ export function NavigationRoot({
       nextHistory.length ? nextHistory : [rootStep()],
     );
   }, [courseNotificationOpen, recoveryUserId, selectedCourseId]);
+
+  const signedInUserId = auth?.user?.userId ?? null;
+  useEffect(() => {
+    if (!auth?.isAuthenticated) return;
+    return () => cancelSseJobs(signedInUserId);
+  }, [auth?.isAuthenticated, signedInUserId]);
 
   useEffect(() => {
     if (!recoveryUserId) return;

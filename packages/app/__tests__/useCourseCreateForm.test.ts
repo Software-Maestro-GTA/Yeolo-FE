@@ -48,15 +48,16 @@ describe('course destination & budget form lifecycle (API-LOC-1~3, API-COURSE-1)
     });
   }
 
-  it('waits until typing stops and requests only the final search keyword via searchLocationsApi', async () => {
+  it('requests only a submitted country keyword even after typing stops', async () => {
     const { result } = await renderHook(() => useCourseCreateForm());
     await act(() => result.current.setDestinationCountry('대'));
     await advance(100);
     await act(() => result.current.setDestinationCountry('대한'));
     await advance(100);
     await act(() => result.current.setDestinationCountry('대한민국'));
-    expect(common.searchLocationsApi).not.toHaveBeenCalled();
     await advance(300);
+    expect(common.searchLocationsApi).not.toHaveBeenCalled();
+    await act(() => result.current.searchDestination('country'));
     expect(common.searchLocationsApi).toHaveBeenCalledTimes(1);
     expect(common.searchLocationsApi).toHaveBeenCalledWith(
       expect.any(String),
@@ -76,10 +77,16 @@ describe('course destination & budget form lifecycle (API-LOC-1~3, API-COURSE-1)
     const { result, unmount } = await renderHook(() => useCourseCreateForm());
     await act(() => result.current.setDestinationCity('도'));
     await advance(300);
+    expect(common.searchLocationsApi).not.toHaveBeenCalled();
+    await act(() => {
+      void result.current.searchDestination('city');
+    });
     const oldSignal = jest.mocked(common.searchLocationsApi).mock.calls[0][2];
     await act(() => result.current.setDestinationCity('오'));
     expect(oldSignal?.aborted).toBe(true);
     await advance(300);
+    expect(common.searchLocationsApi).toHaveBeenCalledTimes(1);
+    await act(() => result.current.searchDestination('city'));
     await act(() =>
       resolveOld({
         status: 200,
@@ -88,7 +95,7 @@ describe('course destination & budget form lifecycle (API-LOC-1~3, API-COURSE-1)
           results: [
             {
               countryName: '일본',
-              cities: [{ cityName: '도쿄' }],
+              cities: [{ cityName: '도야마' }],
             },
           ],
         },

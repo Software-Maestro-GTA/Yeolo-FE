@@ -2,7 +2,7 @@
  * @file useCourseCreateForm.ts
  * @description Custom hook for managing travel course creation form inputs, location search/selection (API-LOC-1~3), numeric budget and validated travel dates (API-COURSE-1).
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CourseCreateRequest, CountryItem, CityItem } from '@yeolo/common';
 import {
   DATE_REGEX,
@@ -131,81 +131,50 @@ export function useCourseCreateForm(
     setShowCountryDropdown(false);
   };
 
-  // API-LOC-3: 국가 검색어 입력 시 통합 지역 검색 API 연동
+  const locationRequest = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (!destinationCountry.trim()) {
-      setCountrySuggestions([]);
-      return;
-    }
-    if (validatedCountry === destinationCountry.trim()) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      searchLocationsApi(apiUrl, destinationCountry.trim(), controller.signal)
-        .then((res) => {
-          if (!controller.signal.aborted) {
-            const results = res?.data?.results || [];
-            setCountrySuggestions(
-              results.map((r) => ({
-                countryName: r.countryName,
-                countryNameKo: r.countryName,
-              })),
-            );
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setCountrySuggestions([]);
-          }
-        });
-    }, APP_CONFIG.AUTOCOMPLETE_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [destinationCountry, validatedCountry, apiUrl]);
+    return () => locationRequest.current?.abort();
+  }, [destinationCountry, destinationCity, validatedCountry, validatedCity]);
 
-  // API-LOC-3: 도시 검색어 입력 시 통합 지역 검색 API 연동
-  useEffect(() => {
-    if (!destinationCity.trim()) {
-      setCitySuggestions([]);
+  const searchDestination = async (field: 'country' | 'city') => {
+    const country = destinationCountry.trim();
+    const keyword = field === 'country' ? country : destinationCity.trim();
+    if (!keyword || keyword.length > APP_CONFIG.LOCATION_KEYWORD_MAX_LENGTH)
       return;
-    }
-    if (validatedCity === destinationCity.trim()) return;
+    locationRequest.current?.abort();
     const controller = new AbortController();
-    const countryFilter = destinationCountry.trim() || undefined;
-    const timer = setTimeout(() => {
-      searchLocationsApi(apiUrl, destinationCity.trim(), controller.signal)
-        .then((res) => {
-          if (!controller.signal.aborted) {
-            const results = res?.data?.results || [];
-            const flattened: CitySuggestionItem[] = [];
-            results.forEach((group) => {
-              if (countryFilter && group.countryName !== countryFilter) {
-                return;
-              }
-              (group.cities || []).forEach((c) => {
-                flattened.push({
-                  cityName: c.cityName,
-                  cityNameKo: c.cityName,
-                  countryName: group.countryName,
-                  countryNameKo: group.countryName,
-                });
-              });
-            });
-            setCitySuggestions(flattened);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setCitySuggestions([]);
-          }
-        });
-    }, APP_CONFIG.AUTOCOMPLETE_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [destinationCity, destinationCountry, validatedCity, apiUrl]);
+    locationRequest.current = controller;
+    const { signal } = controller;
+    try {
+      const { data } = await searchLocationsApi(apiUrl, keyword, signal);
+      if (signal.aborted) return;
+      if (field === 'country') {
+        setCountrySuggestions(
+          data.results.map(({ countryName }) => ({
+            countryName,
+            countryNameKo: countryName,
+          })),
+        );
+      } else {
+        setCitySuggestions(
+          data.results
+            .filter(({ countryName }) => !country || countryName === country)
+            .flatMap(({ countryName, cities }) =>
+              cities.map(({ cityName }) => ({
+                cityName,
+                cityNameKo: cityName,
+                countryName,
+                countryNameKo: countryName,
+              })),
+            ),
+        );
+      }
+    } catch {
+      if (signal.aborted) return;
+      if (field === 'country') setCountrySuggestions([]);
+      else setCitySuggestions([]);
+    }
+  };
 
   const handleSelectCountry = (country: CountrySuggestionItem) => {
     setDestinationCountryState(country.countryNameKo);
@@ -323,6 +292,7 @@ export function useCourseCreateForm(
     setDestinationCountry,
     destinationCity,
     setDestinationCity,
+    searchDestination,
     countrySuggestions,
     citySuggestions,
     availableCountries,

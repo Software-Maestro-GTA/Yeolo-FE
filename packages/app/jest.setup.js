@@ -3,6 +3,13 @@
  * @description Global native-module mocks for isolated @yeolo/app Jest tests.
  */
 
+jest.mock('@react-native-community/netinfo', () => ({
+  refresh: jest
+    .fn()
+    .mockResolvedValue({ isConnected: true, isInternetReachable: true }),
+  addEventListener: jest.fn(() => jest.fn()),
+}));
+
 jest.mock('@react-native-firebase/messaging', () => ({
   AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2 },
   getMessaging: jest.fn(() => ({})),
@@ -124,25 +131,6 @@ jest.mock('expo-apple-authentication', () => ({
   },
   isAvailableAsync: jest.fn().mockResolvedValue(true),
 }));
-
-jest.mock('react-native-maps', () => {
-  const mockReact = require('react');
-  const { View: mockView } = require('react-native');
-  const MockMapView = (props) =>
-    mockReact.createElement(mockView, props, props.children);
-  const MockMarker = (props) =>
-    mockReact.createElement(mockView, props, props.children);
-  const MockPolyline = (props) =>
-    mockReact.createElement(mockView, props, props.children);
-  return {
-    __esModule: true,
-    default: MockMapView,
-    Marker: MockMarker,
-    Polyline: MockPolyline,
-    PROVIDER_GOOGLE: 'google',
-    PROVIDER_DEFAULT: 'default',
-  };
-});
 
 jest.mock('react-native-webview', () => {
   const mockReact = require('react');

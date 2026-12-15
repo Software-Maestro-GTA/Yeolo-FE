@@ -174,7 +174,7 @@ const ReelSceneCanvas = React.memo(function ReelSceneCanvas({
             <Image
               source={{ uri: scene.uri }}
               style={StyleSheet.absoluteFill}
-              resizeMode='stretch'
+              resizeMode='contain'
               testID='reel-map-background'
             />
           </View>
@@ -326,8 +326,6 @@ function makeSceneStyles(plan: ReelPlan | null, scene?: ReelScene) {
       top: l.mapY,
       width: l.mapSize,
       height: l.mapSize,
-      borderRadius: l.mapRadius,
-      overflow: 'hidden',
     },
     title: {
       ...common,

@@ -46,7 +46,6 @@ internal class ReelRenderer(private val context: Context) {
     val brandRect = RectF(l("logoX",650.0),l("logoY",34.0),l("logoX",650.0)+l("logoWidth",33.3337),l("logoY",34.0)+l("logoHeight",38.8132))
     val gradient = LinearGradient(0f,l("gradientTop",700.0),0f,height.toFloat(),intArrayOf(Color.TRANSPARENT,Color.argb((l("gradientMidOpacity",0.78)*255).toInt(),0,0,0),Color.argb((l("gradientBottomOpacity",0.98)*255).toInt(),0,0,0)),floatArrayOf(0f,l("gradientMidStop",0.55),1f),Shader.TileMode.CLAMP)
     val card = RectF(l("mapX",26.0),l("mapY",306.0),l("mapX",26.0)+l("mapSize",668.0),l("mapY",306.0)+l("mapSize",668.0))
-    val cardPath = Path().apply { addRoundRect(card,l("mapRadius",24.0),l("mapRadius",24.0),Path.Direction.CW) }
     val codec = MediaCodec.createEncoderByType("video/avc")
     val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -104,6 +103,12 @@ internal class ReelRenderer(private val context: Context) {
         try {
           val count = (scene.getDouble("seconds") * fps).toInt()
           val route = scene.getString("kind") == "route"
+          val mapBounds = if (route) {
+            val scale = min(card.width() / image.width, card.height() / image.height)
+            val dx = (card.width() - image.width * scale) / 2
+            val dy = (card.height() - image.height * scale) / 2
+            RectF(card).apply { inset(dx, dy) }
+          } else card
           val hero = scene.optString("role") == "hook"
           val title = TextLayer(scene.getString("title"),if(hero)l("textX",34.0) else l("titleX",86.0),if(hero)l("heroTitleY",1060.0) else l("titleY",938.0),(if(hero)l("textWidth",652.0) else l("titleWidth",600.0)).toInt(),if(hero)l("heroTitleSize",76.0) else l("titleSize",56.0),text,2,bold=true,bottomEdge=if(hero)null else l("titleY",938.0)+l("titleHeight",140.0))
           val caption = TextLayer(scene.getString("caption"),if(hero||route)l("textX",34.0) else l("captionX",86.0),if(route)l("dateY",1042.0) else if(hero)l("heroCaptionY",906.0) else l("captionY",1082.0),(if(hero||route)l("textWidth",652.0) else l("captionWidth",600.0)).toInt(),if(route)l("dateSize",32.0) else if(hero)l("heroCaptionSize",56.0) else l("captionSize",32.0),text,2,centered=route,bold=hero)
@@ -123,7 +128,7 @@ internal class ReelRenderer(private val context: Context) {
           }
           for (localFrame in 0 until count) {
             checkCanceled()
-            draw(canvas, paint, image, route, routePoints, overlay, bg, accent, text, localFrame.toFloat() / max(1, count - 1), scene.getDouble("seconds").toFloat(), gradient, card, cardPath, l("gradientTop",700.0),l("mapMarkerRadius",18.0),l("numberX",52.0),headingNumberY,numberRadius,l("markerIntervalSeconds",0.35),l("markerFadeSeconds",0.18),width,height)
+            draw(canvas, paint, image, route, routePoints, overlay, bg, accent, text, localFrame.toFloat() / max(1, count - 1), scene.getDouble("seconds").toFloat(), gradient, mapBounds, l("gradientTop",700.0),l("mapMarkerRadius",18.0),l("numberX",52.0),headingNumberY,numberRadius,l("markerIntervalSeconds",0.35),l("markerFadeSeconds",0.18),width,height)
             paint.shader=null;paint.alpha=255;paint.style=Paint.Style.FILL
             canvas.drawBitmap(brandImage,null,brandRect,paint)
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
@@ -210,12 +215,10 @@ internal class ReelRenderer(private val context: Context) {
     }
   }
 
-  private fun draw(canvas: Canvas, paint: Paint, image: Bitmap?, route: Boolean, points: List<RoutePoint>, overlay: Overlay, bg: Int, accent: Int, text: Int, fraction: Float, seconds: Float, gradient: LinearGradient, card:RectF,cardPath:Path,gradientTop:Float,markerRadius:Float,numberX:Float,numberY:Float,numberRadius:Float,interval:Float,fade:Float,width:Int,height:Int) {
+  private fun draw(canvas: Canvas, paint: Paint, image: Bitmap?, route: Boolean, points: List<RoutePoint>, overlay: Overlay, bg: Int, accent: Int, text: Int, fraction: Float, seconds: Float, gradient: LinearGradient, card:RectF,gradientTop:Float,markerRadius:Float,numberX:Float,numberY:Float,numberRadius:Float,interval:Float,fade:Float,width:Int,height:Int) {
     canvas.drawColor(bg); paint.shader=null;paint.alpha=255;paint.style=Paint.Style.FILL
     if(route) {
-      canvas.save();canvas.clipPath(cardPath)
       if(image!=null)canvas.drawBitmap(image,null,card,paint)
-      canvas.restore()
       for((index,point) in points.withIndex()) {
         val opacity = min(1f,max(0f,(fraction*seconds-index*interval)/fade))
         if(opacity<=0f)continue

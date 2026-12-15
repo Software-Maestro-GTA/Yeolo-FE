@@ -1,6 +1,6 @@
 /**
  * @file DestinationPickerSheet.test.tsx
- * @description Verifies measured country layouts start at the selected country without a visible scroll restoration sequence.
+ * @description Verifies the initial country layout and explicit destination search with cancellation.
  */
 import React from 'react';
 import { Dimensions, FlatList } from 'react-native';
@@ -211,6 +211,57 @@ describe('DestinationPickerSheet measured initial position', () => {
     );
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(scrollToOffset).not.toHaveBeenCalled();
+  });
+
+  it('입력 후 기다려도 검색을 요청하지 않고 검색 버튼이나 키보드로 확정해야 호출한다', async () => {
+    jest.useFakeTimers();
+    await render(<DestinationPickerSheet {...props} visible />);
+    const input = screen.getByTestId('destination-search');
+    await fireEvent.changeText(input, '   ');
+    await fireEvent(input, 'submitEditing');
+    await fireEvent.changeText(input, '   일 ');
+    await act(() => jest.advanceTimersByTimeAsync(1000));
+    expect(commonApi.searchLocationsApi).not.toHaveBeenCalled();
+    expect(screen.queryByText('검색 결과가 없습니다.')).toBeNull();
+    await fireEvent(input, 'submitEditing');
+    expect(commonApi.searchLocationsApi).toHaveBeenCalledTimes(1);
+    expect(commonApi.searchLocationsApi).toHaveBeenCalledWith(
+      expect.any(String),
+      '일',
+      expect.any(AbortSignal),
+    );
+    expect(await screen.findByText('검색 결과가 없습니다.')).toBeTruthy();
+    await fireEvent.changeText(input, '일본');
+    await act(() => jest.advanceTimersByTimeAsync(1000));
+    expect(commonApi.searchLocationsApi).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole('button', { name: '검색' }));
+    expect(commonApi.searchLocationsApi).toHaveBeenCalledTimes(2);
+    expect(commonApi.searchLocationsApi).toHaveBeenLastCalledWith(
+      expect.any(String),
+      '일본',
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('검색어를 변경하거나 시트를 닫으면 이전 요청을 취소하고 다시 열어도 자동으로 검색하지 않는다', async () => {
+    const search = jest.mocked(commonApi.searchLocationsApi);
+    search.mockImplementation(() => new Promise(() => {}));
+    const { rerender } = await render(
+      <DestinationPickerSheet {...props} visible />,
+    );
+    const input = screen.getByTestId('destination-search');
+    await fireEvent.changeText(input, '서울');
+    await fireEvent(input, 'submitEditing');
+    const first = search.mock.calls[0][2];
+    await fireEvent.changeText(input, '도쿄');
+    expect(first?.aborted).toBe(true);
+    await fireEvent(input, 'submitEditing');
+    const second = search.mock.calls[1][2];
+    await rerender(<DestinationPickerSheet {...props} visible={false} />);
+    expect(second?.aborted).toBe(true);
+    await rerender(<DestinationPickerSheet {...props} visible />);
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('destination-search').props.value).toBe('');
   });
 
   it('열 너비가 바뀌면 이전 측정값을 버리고 새 줄바꿈 높이로 시작한다', async () => {

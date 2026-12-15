@@ -2,13 +2,13 @@
  * @file courseReelService.test.ts
  * @description Reel story ordering, validation, picker cancellation and native export/listener contracts.
  */
+import { Image } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import {
   buildReelPlan,
   applyReelDayEdits,
-  captureReelMap,
-  reelMapCoordinates,
+  reelStopKey,
   reelPhotoStops,
   generateReel,
   pickReelPhoto,
@@ -28,22 +28,26 @@ const photos = [
 ];
 
 describe('course reel service', () => {
-  beforeEach(() => jest.clearAllMocks());
-  it('장소 ID 없는 항목도 순서를 바꾸거나 삭제할 때 사진 키·좌표를 보존하고 지도 번호를 다시 매긴다', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest
+      .spyOn(Image, 'getSize')
+      .mockImplementation(async () => ({ width: 640, height: 320 }));
+  });
+  afterEach(() => jest.restoreAllMocks());
+  it('장소 ID가 없어도 사진 키를 보존하고 삭제한 장소가 찍힌 정적 지도를 무효화한다', () => {
     const original = {
       ...day,
       stops: day.stops.map((stop) => ({
         ...stop,
-        place: { ...stop.place, googlePlaceId: '' },
+        place: { ...stop.place, placeId: '' },
       })),
     };
     const edited = applyReelDayEdits(original, {
       deleted: ['stop:1'],
     });
     expect(edited.stops).toHaveLength(1);
-    expect(reelMapCoordinates(edited)).toEqual([
-      { latitude: 35.02, longitude: 129.02, label: '2' },
-    ]);
+    expect(edited.mapImageUrl).toBeNull();
     const plan = buildReelPlan(
       edited,
       [
@@ -69,7 +73,7 @@ describe('course reel service', () => {
       name: '바다',
     });
     expect(original.stops).toHaveLength(2);
-    expect(original.stops[0].place.latitude).toBe(35.02);
+    expect(original.mapImageUrl).toBe(day.mapImageUrl);
     const order = ['stop:2', 'stop:1'];
     expect(
       reelPhotoStops(original, order).map((stop) => stop.place.placeName),
@@ -112,7 +116,7 @@ describe('course reel service', () => {
       reelStop(String(index), index + 1),
     );
     const selected = stops.map((stop) => ({
-      placeId: stop.place.googlePlaceId,
+      placeId: reelStopKey(stop),
       uri: 'file:///photo.jpg',
       caption: '',
     }));
@@ -121,6 +125,8 @@ describe('course reel service', () => {
       selected,
       '서울 하루 코스',
       '저장해 두기',
+      undefined,
+      { uri: 'file:///map.png', points: [] },
     );
     expect(plan.scenes.map((scene) => scene.kind)).toEqual([
       'photo',
@@ -181,7 +187,10 @@ describe('course reel service', () => {
     });
   });
   it('소개 설명을 비우면 자동 문구를 넣지 않고 마지막 장면은 지도로 끝난다', () => {
-    const plan = buildReelPlan(day, photos, '', '');
+    const plan = buildReelPlan(day, photos, '', '', undefined, {
+      uri: 'file:///map.png',
+      points: [],
+    });
     expect(plan.scenes[0].title).toBe('여행지 여행 코스 2곳');
     expect(plan.scenes[0].caption).toBe('');
     expect(plan.scenes.at(-1)).toMatchObject({
@@ -190,15 +199,23 @@ describe('course reel service', () => {
       caption: '2026. 10. 03.',
     });
   });
-  it('지도 캡처가 없으면 배경 없는 영상을 생성하지 않는다', async () => {
-    const generateAsync = jest.fn();
+  it('지도 파일이 없으면 빈 지도 장면 없이 사진만 내보낸다', async () => {
+    const generateAsync = jest.fn().mockResolvedValue('file:///video.mp4');
     (requireOptionalNativeModule as jest.Mock).mockReturnValue({
       generateAsync,
+      rendererVersion: 7,
+      addListener: () => ({ remove: jest.fn() }),
     });
-    await expect(
-      generateReel(buildReelPlan(day, photos, '', ''), jest.fn()),
-    ).rejects.toThrow(UI_STRINGS.REEL.MAP_ERROR);
-    expect(generateAsync).not.toHaveBeenCalled();
+    const plan = buildReelPlan(day, photos, '', '', undefined, null);
+    expect(plan.scenes.map((scene) => scene.role)).toEqual([
+      'hook',
+      'stop',
+      'stop',
+    ]);
+    await expect(generateReel(plan, jest.fn())).resolves.toBe(
+      'file:///video.mp4',
+    );
+    expect(JSON.parse(generateAsync.mock.calls[0][0])).toEqual(plan);
   });
   it('같은 장소를 다시 방문해도 사진을 중복으로 세지 않는다', () => {
     const revisited = {
@@ -210,18 +227,18 @@ describe('course reel service', () => {
     };
     const plan = buildReelPlan(revisited, photos, '하루', '');
     expect(plan.scenes.filter((s) => s.title === '카페')).toHaveLength(1);
-    expect(reelMapCoordinates(revisited)).toHaveLength(7);
+    expect(revisited.stops).toHaveLength(7);
   });
   it.each([undefined, null, '', '   '])(
     'Google 장소 ID가 없어도 서로 다른 일정 장소를 누락하지 않는다 (ID=%s)',
-    (googlePlaceId) => {
+    (placeId) => {
       const missingIds = {
         ...day,
         stops: day.stops.map((stop) => ({
           ...stop,
           place: {
             ...stop.place,
-            googlePlaceId: googlePlaceId as unknown as string,
+            placeId: placeId as unknown as string,
           },
         })),
       };
@@ -237,15 +254,15 @@ describe('course reel service', () => {
       '부산 하루',
       '오래 기억하기',
       '바다',
+      { uri: 'file:///map.png', points: [] },
     );
     expect(plan).toMatchObject({ width: 720, height: 1280, fps: 24 });
     expect(plan.scenes.map((s) => s.uri)).toEqual([
       'file:///sea.jpg',
       'file:///cafe.jpg',
       'file:///sea.jpg',
-      '',
+      'file:///map.png',
     ]);
-    expect(reelMapCoordinates(day).map((p) => p.label)).toEqual(['1', '2']);
     expect(plan.scenes[0].caption).toBe('오래 기억하기');
     expect(plan.scenes.reduce((n, s) => n + s.seconds, 0)).toBe(11.5);
     expect(day.stops[0].sequence).toBe(2);
@@ -268,7 +285,7 @@ describe('course reel service', () => {
       reelStop(String(i), i + 1),
     );
     const eight = stops.map((s) => ({
-      placeId: s.place.googlePlaceId,
+      placeId: reelStopKey(s),
       uri: 'file:///photo.jpg',
       caption: '',
     }));
@@ -286,32 +303,23 @@ describe('course reel service', () => {
     expect(plan.scenes[0].title.length).toBe(40);
     expect(plan.scenes[0].caption.length).toBe(80);
   });
-  it('잘못된 좌표를 지도 캡처에서 제외하고 방문 순서를 유지한다', () => {
-    expect(
-      reelMapCoordinates({
-        ...day,
-        stops: day.stops.map((s) => ({
-          ...s,
-          place: { ...s.place, latitude: NaN },
-        })),
-      }),
-    ).toEqual([]);
-    expect(reelMapCoordinates(day).map((p) => p.label)).toEqual(['1', '2']);
-  });
-  it('SDK 지도 캡처 모듈에 뷰 태그와 좌표를 전달하고 투영 결과를 반환한다', async () => {
-    const snapshot = {
-      uri: 'file:///map.png',
-      points: [{ x: 0.5, y: 0.3, label: '1' }],
-    };
-    const captureMapAsync = jest.fn().mockResolvedValue(snapshot);
-    (requireOptionalNativeModule as jest.Mock).mockReturnValue({
-      captureMapAsync,
+  it('정적 지도 원본에는 새 마커를 덧그리지 않고, 순서를 바꾸면 기존 지도는 내보내지 않는다', () => {
+    const snapshot = { uri: 'file:///map.png', points: [] };
+    const original = buildReelPlan(day, photos, '', '', undefined, snapshot);
+    expect(original.scenes.at(-1)).toMatchObject({
+      ...snapshot,
+      kind: 'route',
     });
-    expect(await captureReelMap(42, reelMapCoordinates(day))).toEqual(snapshot);
-    expect(captureMapAsync).toHaveBeenCalledWith(
-      42,
-      JSON.stringify(reelMapCoordinates(day)),
-    );
+    const changed = buildReelPlan(day, photos, '', '', undefined, snapshot, [
+      '바다',
+      '카페',
+    ]);
+    expect(changed.scenes.map((scene) => scene.role)).toEqual([
+      'hook',
+      'stop',
+      'stop',
+    ]);
+    expect(changed.scenes[1].title).toBe('바다');
   });
   it('사진 선택 취소 시 null을 반환하고 전체 보관함 권한을 요청하지 않는다', async () => {
     (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValueOnce({
@@ -367,6 +375,29 @@ describe('course reel service', () => {
       expect(remove).toHaveBeenCalledTimes(1);
     },
   );
+  it('내보내기 전에 지도 캐시가 삭제되면 원본 사진 장면을 유지하고 지도만 생략한다', async () => {
+    jest.mocked(Image.getSize).mockImplementationOnce(async () => {
+      throw new Error('missing');
+    });
+    const generateAsync = jest.fn().mockResolvedValue('file:///reel.mp4');
+    (requireOptionalNativeModule as jest.Mock).mockReturnValue({
+      rendererVersion: 7,
+      generateAsync,
+      addListener: () => ({ remove: jest.fn() }),
+    });
+    const plan = buildReelPlan(day, photos, '부산', '', undefined, {
+      uri: 'file:///map.png',
+      points: [],
+    });
+    await expect(generateReel(plan, jest.fn())).resolves.toBe(
+      'file:///reel.mp4',
+    );
+    expect(Image.getSize).toHaveBeenCalledWith('file:///map.png');
+    expect(JSON.parse(generateAsync.mock.calls[0][0]).scenes).toEqual(
+      plan.scenes.filter((s) => s.kind === 'photo'),
+    );
+    expect(plan.scenes.at(-1)?.kind).toBe('route');
+  });
   it('이전 네이티브 렌더러는 다른 디자인으로 내보내지 않고 업데이트를 안내한다', async () => {
     const generateAsync = jest.fn();
     (requireOptionalNativeModule as jest.Mock).mockReturnValue({

@@ -22,7 +22,7 @@ import {
   readSseJobSession,
   savePendingSseJob,
 } from './sseJobStorage';
-import { waitForAppActive } from './waitForAppActive';
+import { recoverSseJob, trackSseJob } from './sseRecovery';
 
 interface CourseBackgroundModule {
   startAsync(
@@ -63,24 +63,29 @@ export async function reconnectPendingCourseStream(
   userId: string | null,
   jobId: string,
   callbacks?: CourseStreamCallbacks,
-  signal?: AbortSignal,
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<string> {
   try {
-    await waitForAppActive(signal);
-    if (userId) {
-      const session = await readSseJobSession();
-      if (session.userId !== userId) {
-        throw new Error(UI_STRINGS.COURSE_GENERATING.SESSION_CHANGED);
+    const courseId = await recoverSseJob(async () => {
+      if (userId) {
+        const session = await readSseJobSession();
+        if (
+          session.userId !== userId ||
+          !session.accessToken ||
+          signal.aborted
+        ) {
+          throw new Error(UI_STRINGS.COURSE_GENERATING.SESSION_CHANGED);
+        }
+        accessToken = session.accessToken;
       }
-      accessToken = session.accessToken || accessToken;
-    }
-    const courseId = await reconnectCourseGenerationStream(
-      apiUrl,
-      accessToken,
-      jobId,
-      callbacks,
-      { signal },
-    );
+      return reconnectCourseGenerationStream(
+        apiUrl,
+        accessToken,
+        jobId,
+        callbacks,
+        { signal },
+      );
+    }, signal);
     await forgetCourseJob(userId, jobId);
     return courseId;
   } catch (error) {
@@ -108,10 +113,11 @@ export async function createBackgroundCourseStreamApi(
     throw new Error(strings.SESSION_CHANGED);
   }
   let reconnecting = false;
+  const owner = new AbortController();
 
   const start = async (
     streamCallbacks: CourseStreamCallbacks | undefined,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<string> => {
     if (userId) {
       const current = await readSseJobSession();
@@ -121,7 +127,7 @@ export async function createBackgroundCourseStreamApi(
       accessToken = current.accessToken;
       await savePendingSseJob('course', userId, jobId);
     }
-    if (signal?.aborted) {
+    if (signal.aborted || owner.signal.aborted) {
       await forgetCourseJob(userId, jobId);
       throw new Error(strings.BACKGROUND_EXPIRED);
     }
@@ -136,9 +142,10 @@ export async function createBackgroundCourseStreamApi(
       await forgetCourseJob(userId, jobId);
       return courseId;
     } catch (error) {
+      if (owner.signal.aborted) throw error;
       if (
         error instanceof CourseStreamError ||
-        (signal?.aborted && !(error instanceof ApiError))
+        (signal.aborted && !(error instanceof ApiError))
       ) {
         reconnecting = true;
         // Native expiration cancels the POST stream, so the GET needs a fresh signal.
@@ -148,6 +155,7 @@ export async function createBackgroundCourseStreamApi(
           userId,
           jobId,
           streamCallbacks,
+          owner.signal,
         );
       }
       await forgetCourseJob(userId, jobId);
@@ -155,13 +163,19 @@ export async function createBackgroundCourseStreamApi(
     }
   };
 
-  if (Platform.OS === 'web') return start(callbacks);
+  if (Platform.OS === 'web') {
+    const release = trackSseJob(userId, owner);
+    return start(callbacks, owner.signal).finally(release);
+  }
   const native = requireOptionalNativeModule<CourseBackgroundModule>(
     'YeoloCourseBackground',
   );
   if (!native) throw new Error(strings.BACKGROUND_UNAVAILABLE);
 
   const controller = new AbortController();
+  const release = trackSseJob(userId, owner);
+  const abortPost = () => controller.abort();
+  owner.signal.addEventListener('abort', abortPost, { once: true });
   let expired = false;
   let completed = false;
   let mode = '';
@@ -229,6 +243,8 @@ export async function createBackgroundCourseStreamApi(
     }
     throw error;
   } finally {
+    release();
+    owner.signal.removeEventListener('abort', abortPost);
     subscription.remove();
     appStateSubscription.remove();
     // Cleanup failures must not overwrite the API outcome.

@@ -19,7 +19,7 @@ import {
   readSseJobSession,
   savePendingSseJob,
 } from '../services/sseJobStorage';
-import { waitForAppActive } from '../services/waitForAppActive';
+import { recoverSseJob, trackSseJob } from '../services/sseRecovery';
 import { APP_CONFIG, UI_STRINGS } from '../constants';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 
@@ -118,6 +118,7 @@ function startRun(
     let completed = false;
     let startedHere = false;
     const { signal } = run.controller;
+    const release = trackSseJob(userId, run.controller);
     try {
       const pendingJobId = userId
         ? await readPendingSseJob('taste', userId)
@@ -188,13 +189,16 @@ function startRun(
               currentMessage: UI_STRINGS.TASTE_ANALYSIS.RECONNECTING,
             },
           });
-          await waitForAppActive(signal);
-          return reconnectTasteAnalysisStream(
-            url,
-            await getSessionToken(),
-            jobId,
-            callbacks,
-            { signal },
+          return recoverSseJob(
+            async () =>
+              reconnectTasteAnalysisStream(
+                url,
+                await getSessionToken(),
+                jobId,
+                callbacks,
+                { signal },
+              ),
+            signal,
           );
         };
 
@@ -283,6 +287,7 @@ function startRun(
             : 'failed';
         track('taste_analysis_result', { access_mode: accessMode, outcome });
       }
+      release();
       unsubscribe();
       updateRun(run, { isLoading: false });
       if (activeRun === run) activeRun = undefined;

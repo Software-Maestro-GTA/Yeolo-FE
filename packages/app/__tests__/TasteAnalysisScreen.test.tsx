@@ -4,6 +4,10 @@
  * @jest-environment-options {"customExportConditions":["node","node-addons"]}
  */
 import React from 'react';
+import NetInfo, {
+  type NetInfoState,
+  type NetInfoChangeHandler,
+} from '@react-native-community/netinfo';
 import { Platform } from 'react-native';
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -595,7 +599,67 @@ describe('TasteAnalysisScreen UI & Progress', () => {
     await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
   });
 
-  it('재연결에 일시적으로 실패하면 다시 시도할 때 같은 GET으로 완료 상태를 받는다', async () => {
+  it('기존 분석을 재구독하다 오프라인이 되면 인터넷 복구 후 같은 작업을 한 번만 다시 구독한다', async () => {
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId: analysisUser })],
+      ['accessToken', 'taste-token'],
+    ]);
+    await savePendingSseJob('taste', analysisUser, savedJobId);
+    const observedJobIds: string[] = [];
+    const unsubscribe = jest.fn();
+    let changeNetwork!: NetInfoChangeHandler;
+    jest.mocked(NetInfo.addEventListener).mockImplementationOnce((listener) => {
+      changeNetwork = listener;
+      return unsubscribe;
+    });
+    server.use(
+      http.get<{ jobId: string }>(jobEndpoint, ({ params }) => {
+        observedJobIds.push(params.jobId);
+        if (observedJobIds.length === 1) {
+          jest.mocked(NetInfo.refresh).mockResolvedValueOnce({
+            isConnected: false,
+            isInternetReachable: false,
+          } as NetInfoState);
+          return HttpResponse.error();
+        }
+        return tasteEventStream(
+          'event: complete\ndata: {"status":200,"data":{"tasteProfileId":"resumed-profile"}}\n\n',
+        );
+      }),
+    );
+    const screen = await render(
+      <TasteAnalysisScreen onFinish={mockOnFinish} />,
+    );
+    await waitFor(() => expect(NetInfo.addEventListener).toHaveBeenCalled(), {
+      timeout: 5000,
+    });
+    await act(async () => {
+      changeNetwork({
+        isConnected: true,
+        isInternetReachable: false,
+      } as NetInfoState);
+      jest.advanceTimersByTime(30000);
+    });
+    expect(observedJobIds).toEqual([savedJobId]);
+    expect(screen.queryByTestId('error-container')).toBeNull();
+    await act(async () => {
+      const online = {
+        isConnected: true,
+        isInternetReachable: true,
+      } as NetInfoState;
+      changeNetwork(online);
+      changeNetwork(online);
+    });
+    await waitFor(() =>
+      expect(screen.getByText('사용자 취향 분석 완료!')).toBeTruthy(),
+    );
+    expect(observedJobIds).toEqual([savedJobId, savedJobId]);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(fetchPhotosWithExifData).not.toHaveBeenCalled();
+    await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
+  });
+
+  it('자동 재시도를 소진한 뒤 수동 재시도도 같은 GET으로 완료 상태를 받는다', async () => {
     await AsyncStorage.multiSet([
       ['user', JSON.stringify({ userId: analysisUser })],
       ['accessToken', 'taste-token'],
@@ -606,7 +670,7 @@ describe('TasteAnalysisScreen UI & Progress', () => {
     server.use(
       http.get<{ jobId: string }>(jobEndpoint, ({ params }) => {
         observedJobIds.push(params.jobId);
-        if (observedJobIds.length === 1) {
+        if (observedJobIds.length <= 3) {
           return HttpResponse.json(
             { status: 500, message, data: null },
             { status: 500 },
@@ -621,7 +685,10 @@ describe('TasteAnalysisScreen UI & Progress', () => {
     const screen = await render(
       <TasteAnalysisScreen onFinish={mockOnFinish} />,
     );
-    await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(message)).toBeTruthy(), {
+      timeout: 5000,
+    });
+    expect(observedJobIds).toEqual([savedJobId, savedJobId, savedJobId]);
     await expect(readPendingSseJob('taste', analysisUser)).resolves.toBe(
       savedJobId,
     );
@@ -633,7 +700,12 @@ describe('TasteAnalysisScreen UI & Progress', () => {
       jest.advanceTimersByTime(1000);
     });
     expect(mockOnFinish).toHaveBeenCalledWith('saved-profile');
-    expect(observedJobIds).toEqual([savedJobId, savedJobId]);
+    expect(observedJobIds).toEqual([
+      savedJobId,
+      savedJobId,
+      savedJobId,
+      savedJobId,
+    ]);
     expect(fetchPhotosWithExifData).not.toHaveBeenCalled();
     await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
   });

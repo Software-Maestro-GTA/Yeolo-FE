@@ -1,6 +1,6 @@
 /**
  * @file CourseReelComposer.tsx
- * @description Day-specific reel photo/text/order drafts, recaptured map previews and cancellable MP4 export/save/share.
+ * @description Day-specific reel photo/text/order drafts, static map previews and cancellable MP4 export/save/share.
  */
 import React, {
   useCallback,
@@ -51,7 +51,6 @@ import {
   reelPhotoStops,
   reelStopKey,
   applyReelDayEdits,
-  reelMapSignature,
   type ReelDayEdits,
   type ReelPhoto,
   type ReelMapSnapshot,
@@ -209,7 +208,7 @@ function ReelEditor({
   const [output, setOutput] = useState<string | null>(null);
   const [mapState, setMapState] = useState<{
     key: string;
-    snapshot: ReelMapSnapshot;
+    snapshot: ReelMapSnapshot | null;
   } | null>(null);
   const alive = useRef(true);
   const outputRef = useRef<string | null>(null);
@@ -225,14 +224,15 @@ function ReelEditor({
         : undefined,
     [originalDay, draft.deleted],
   );
-  const mapKey = useMemo(() => (day ? reelMapSignature(day) : ''), [day]);
+  const mapKey = JSON.stringify([selectedDay, day?.mapImageUrl]);
   const activeMapKey = useRef(mapKey);
   activeMapKey.current = mapKey;
-  const map = mapState?.key === mapKey ? mapState.snapshot : null;
+  // Undefined means the map is loading. Null allows a photo-only preview and export.
+  const map = mapState?.key === mapKey ? mapState.snapshot : undefined;
   const receiveMap = useCallback(
-    (snapshot: ReelMapSnapshot | null) => {
+    (snapshot: ReelMapSnapshot | null | undefined) => {
       if (activeMapKey.current === mapKey)
-        setMapState(snapshot ? { key: mapKey, snapshot } : null);
+        setMapState(snapshot === undefined ? null : { key: mapKey, snapshot });
     },
     [mapKey],
   );
@@ -289,6 +289,7 @@ function ReelEditor({
     introTitle,
     map,
   ]);
+  const canPreview = !!plan && map !== undefined && !busy;
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -331,7 +332,6 @@ function ReelEditor({
   }
   function removeStop(stop: ItineraryStop) {
     const key = reelStopKey(stop);
-    setMapState(null);
     updateDraft({
       ...draft,
       order: (draft.order ?? stops.map(reelStopKey)).filter(
@@ -342,7 +342,6 @@ function ReelEditor({
   }
   function resetItems() {
     if (busy || (!draft.order && !draft.deleted?.length)) return;
-    if (draft.deleted?.length) setMapState(null);
     updateDraft({ ...draft, order: undefined, deleted: undefined });
   }
   function updateItem(stop: ItineraryStop, change: ReelItemDraft) {
@@ -381,7 +380,7 @@ function ReelEditor({
     }
   }
   async function create() {
-    if (operation.current || !plan || !map) return;
+    if (operation.current || !plan || map === undefined) return;
     operation.current = true;
     const track = appAnalyticsTracker.captureEventLogger();
     track('reel_generation_started');
@@ -722,8 +721,10 @@ function ReelEditor({
                         testID='reel-preview-open'
                         accessibilityRole='button'
                         accessibilityLabel={V.PREVIEW}
-                        accessibilityState={{ disabled: !plan || !map || busy }}
-                        disabled={!plan || !map || busy}
+                        accessibilityState={{
+                          disabled: !canPreview,
+                        }}
+                        disabled={!canPreview}
                         style={styles.previewButton}
                         onPress={() => setPreviewVisible(true)}>
                         <BookingReelAsset name='video' />
@@ -864,13 +865,13 @@ function ReelEditor({
                             testID='reel-create'
                             accessibilityRole='button'
                             accessibilityState={{
-                              disabled: !plan || !map || busy,
+                              disabled: !canPreview,
                             }}
-                            disabled={!plan || !map || busy}
+                            disabled={!canPreview}
                             style={[
                               styles.primary,
                               styles.createButton,
-                              (!plan || !map || busy) && styles.disabled,
+                              !canPreview && styles.disabled,
                             ]}
                             onPress={() => {
                               void create();
@@ -879,7 +880,7 @@ function ReelEditor({
                               style={[
                                 styles.primaryText,
                                 styles.createButtonText,
-                                (!plan || !map || busy) && styles.disabledText,
+                                !canPreview && styles.disabledText,
                               ]}>
                               {S.CREATE}
                             </Text>
@@ -897,8 +898,7 @@ function ReelEditor({
                   key={selectedDay}
                   day={day}
                   onReady={receiveMap}
-                  disabled={busy}
-                  compact
+                  disabled={busy || !!output}
                 />
               </View>
             )}
@@ -912,7 +912,7 @@ function ReelEditor({
                   <SafeAreaView style={styles.previewOverlay}>
                     <View style={styles.previewStage}>
                       <ReelPreview
-                        plan={map ? plan : null}
+                        plan={map === undefined ? null : plan}
                         expanded
                         onClose={() => setPreviewVisible(false)}
                       />

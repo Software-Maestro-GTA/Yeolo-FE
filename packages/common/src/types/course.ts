@@ -63,11 +63,10 @@ export interface CourseState {
 }
 
 export interface ItineraryPlace {
-  googlePlaceId: string;
+  /** Google Place ID for external maps, or null for unmatched stops. */
+  placeId: string | null;
   placeName: string;
   category: string;
-  latitude: number;
-  longitude: number;
 }
 
 export interface TransportInfo {
@@ -86,12 +85,13 @@ export interface ItineraryStop {
   reason: string;
   cost?: number;
   place: ItineraryPlace;
-  transportToNext: TransportInfo;
+  transportToNext?: TransportInfo;
 }
 
 export interface ItineraryDay {
   day: number;
   date: string;
+  mapImageUrl: string | null;
   memo?: string;
   stops: ItineraryStop[];
 }

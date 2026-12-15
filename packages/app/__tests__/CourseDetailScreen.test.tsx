@@ -30,27 +30,6 @@ jest.mock('../src/components/navigation/BottomNavBar', () => ({
   BottomNavBar: () => null,
 }));
 
-jest.mock('react-native-maps', () => {
-  const React = require('react');
-  const { View } = require('react-native');
-  const MockMapView = (props: any) =>
-    React.createElement(
-      View,
-      { ...props, testID: props.testID || 'in-app-map-view' },
-      props.children,
-    );
-  const MockMarker = (props: any) => React.createElement(View, props);
-  const MockPolyline = (props: any) => React.createElement(View, props);
-  return {
-    __esModule: true,
-    default: MockMapView,
-    Marker: MockMarker,
-    Polyline: MockPolyline,
-    PROVIDER_GOOGLE: 'google',
-    PROVIDER_DEFAULT: 'default',
-  };
-});
-
 jest.mock('react-native-webview', () => {
   const React = require('react');
   const { View } = require('react-native');
@@ -84,6 +63,7 @@ const mockCourseDetail: commonApi.CourseDetail = {
       {
         day: 1,
         date: '2026-08-01',
+        mapImageUrl: 'https://maps.example.com/day1.png',
         memo: '1일차: 서귀포 도심 감성 카페 투어',
         stops: [
           {
@@ -94,11 +74,9 @@ const mockCourseDetail: commonApi.CourseDetail = {
             reason: '바다 전망 추천',
             cost: 0,
             place: {
-              googlePlaceId: 'place-1',
+              placeId: 'place-1',
               placeName: '함덕 해수욕장',
               category: '해변',
-              latitude: 33.5434,
-              longitude: 126.6692,
             },
             transportToNext: {
               type: 'transit',
@@ -116,11 +94,9 @@ const mockCourseDetail: commonApi.CourseDetail = {
             reason: '커피 품질 및 바다 뷰 우수',
             cost: 15000,
             place: {
-              googlePlaceId: 'place-2',
+              placeId: 'place-2',
               placeName: '감성 카페 델문도',
               category: '카페',
-              latitude: 33.5436,
-              longitude: 126.6695,
             },
             transportToNext: {
               type: 'none',
@@ -135,6 +111,7 @@ const mockCourseDetail: commonApi.CourseDetail = {
       {
         day: 2,
         date: '2026-08-02',
+        mapImageUrl: 'https://maps.example.com/day2.png',
         memo: '2일차: 숲길 산책',
         stops: [
           {
@@ -145,11 +122,9 @@ const mockCourseDetail: commonApi.CourseDetail = {
             reason: '',
             cost: 0,
             place: {
-              googlePlaceId: 'place-3',
+              placeId: 'place-3',
               placeName: '비자림',
               category: '관광지',
-              latitude: 33.4912,
-              longitude: 126.8114,
             },
             transportToNext: {
               type: 'none',
@@ -195,7 +170,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
       return screen(name);
     }
     const { findByTestId } = await render(<ProfileHarness />);
-    await findByTestId('in-app-map-view');
+    await findByTestId('course-map-image');
     const recentWrites = () =>
       jest
         .mocked(AsyncStorage.setItem)
@@ -210,7 +185,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
     await AsyncStorage.setItem('accessToken', 'mock-token');
   });
 
-  it('네이티브 스크롤로 지도 상단을 접으며 지도와 목록의 레이아웃 크기는 유지한다', async () => {
+  it('스크롤로 지도 전체가 축소되며 지도와 목록의 레이아웃 크기는 유지한다', async () => {
     jest.useFakeTimers();
     // Jest has no native event loop; evaluate the same interpolation in JS.
     const animatedEvent = Animated.event;
@@ -250,6 +225,11 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
         const visibleMapHeight =
           168 + Math.min(0, overlay.top + overlay.transform[0].translateY);
         expect(visibleMapHeight).toBe(expectedHeight);
+        const map = StyleSheet.flatten(
+          screen.getByTestId('course-map-viewport').props.style,
+        );
+        expect(map.transformOrigin).toBe('center bottom');
+        expect(168 * map.transform[0].scale).toBeCloseTo(visibleMapHeight);
         expect(height('course-controls-spacer')).toBe(reservedHeight);
       };
       await scroll(119, 168);
@@ -340,10 +320,8 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
     });
     await fireEvent.press(screen.getByTestId('day-tab-2'));
     expect(screen.getByText('비자림')).toBeTruthy();
-    expect(screen.getAllByTestId(/course-map-marker-/)).toHaveLength(1);
-    expect(screen.getByTestId('course-map-marker-0').props.coordinate).toEqual({
-      latitude: mockCourseDetail.itinerary.days[1].stops[0].place.latitude,
-      longitude: mockCourseDetail.itinerary.days[1].stops[0].place.longitude,
+    expect(screen.getByTestId('course-map-image')).toHaveProp('source', {
+      uri: mockCourseDetail.itinerary.days[1].mapImageUrl,
     });
     expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: true });
     scrollToOffset.mockClear();
@@ -740,7 +718,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
     expect(apiSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('Google Map(MapView) 기반 지도가 정상적으로 렌더링되어야 한다', async () => {
+  it('좌표 없이 첫날의 정적 지도 이미지를 표시한다', async () => {
     jest
       .spyOn(commonApi, 'getCourseDetailApi')
       .mockResolvedValue(mockCourseDetail);
@@ -753,8 +731,29 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
       expect(getByText('대한민국')).toBeTruthy();
       expect(getByText('제주')).toBeTruthy();
       expect(getByTestId('mini-map-card')).toBeTruthy();
-      expect(getByTestId('in-app-map-view')).toBeTruthy();
+      expect(getByTestId('course-map-image')).toHaveProp('source', {
+        uri: mockCourseDetail.itinerary.days[0].mapImageUrl,
+      });
     });
+  });
+
+  it('이전 날짜에 지도가 없어도 타임라인과 다음 날짜의 지도를 볼 수 있다', async () => {
+    const [first, second] = mockCourseDetail.itinerary.days;
+    jest.spyOn(commonApi, 'getCourseDetailApi').mockResolvedValue({
+      ...mockCourseDetail,
+      itinerary: { days: [{ ...first, mapImageUrl: null }, second] },
+    });
+    const screen = await render(
+      <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+    );
+    await screen.findByText('함덕 해수욕장');
+    expect(screen.getByText('지도를 불러올 수 없습니다.')).toBeTruthy();
+    expect(screen.queryByTestId('course-map-image')).toBeNull();
+    await fireEvent.press(screen.getByTestId('day-tab-2'));
+    expect(screen.getByTestId('course-map-image')).toHaveProp('source', {
+      uri: second.mapImageUrl,
+    });
+    expect(screen.getByText('비자림')).toBeTruthy();
   });
 
   it('총 예상 경비 카드와 원화(₩)/현지통화(exRateIcon) 토글 및 하단 공유 버튼이 정상 작동해야 한다 (UI v3 & API-COURSE-2)', async () => {

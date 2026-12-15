@@ -606,6 +606,7 @@ describe('CourseCreateScreen (UI v3 & API-LOC-1~3 / API-COURSE-1)', () => {
       await fireEvent.press(getByTestId('open-destination-sheet'));
       await layoutDestinationCountries();
       await fireEvent.changeText(getByTestId('destination-search'), keyword);
+      await fireEvent.press(getByTestId('destination-search-submit'));
       await findByTestId(`destination-city-${city}`);
       if (keyword === '일') {
         expect(
@@ -625,6 +626,40 @@ describe('CourseCreateScreen (UI v3 & API-LOC-1~3 / API-COURSE-1)', () => {
       );
     },
   );
+
+  it('여행지 검색에 실패하면 사용자가 재시도할 때 같은 검색어로 요청한다', async () => {
+    jest.mocked(commonApi.searchLocationsApi).mockRestore();
+    const keywords: Array<string | null> = [];
+    server.use(
+      http.get('*/api/locations/search', ({ request }) => {
+        keywords.push(new URL(request.url).searchParams.get('keyword'));
+        if (keywords.length === 1) {
+          return HttpResponse.json(
+            { status: 400, message: '검색 키워드를 확인해주세요.', data: null },
+            { status: 400 },
+          );
+        }
+        return HttpResponse.json({
+          status: 200,
+          message: '국가·도시 검색 성공',
+          data: {
+            results: [{ countryName: '일본', cities: [{ cityName: '도쿄' }] }],
+          },
+        });
+      }),
+    );
+    const ui = await render(<CourseCreateScreen />);
+    await fireEvent.press(ui.getByTestId('open-destination-sheet'));
+    const input = ui.getByTestId('destination-search');
+    await fireEvent.changeText(input, '  도쿄  ');
+    await fireEvent(input, 'submitEditing');
+    const sheet = within(ui.getByTestId('destination-sheet'));
+    const retry = await sheet.findByText('다시 시도');
+    expect(keywords).toEqual(['도쿄']);
+    await fireEvent.press(retry);
+    expect(await sheet.findByText('일본 · 도쿄')).toBeTruthy();
+    expect(keywords).toEqual(['도쿄', '도쿄']);
+  });
 
   it('국가를 바꾸면 새 국가의 도시만 표시하고 유효한 쌍으로 교체한다', async () => {
     const { getByTestId, findByTestId, queryByTestId, getByText } =

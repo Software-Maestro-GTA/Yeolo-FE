@@ -1,67 +1,18 @@
 /**
  * @file courseService.ts
- * @description Course map data preparation preserving verified server coordinates, including coincident venues.
+ * @description 코스 카드용 여행지 이미지와 상세·릴스용 정적 지도 URL을 제공합니다.
  */
-import {
-  calculateRegion,
-  isValidCoordinate,
-  logger,
-  type ItineraryStop,
-  type MapCoordinate,
-  type MapRegion,
-} from '@yeolo/common';
 
-export interface ProcessedCourseMapData {
-  coordinates: MapCoordinate[];
-  region?: MapRegion;
-}
-
-/**
- * Generate fallback destination image URL for a given country and city.
- */
+/** Generate a fallback destination image URL for a given country and city. */
 export function getDestinationImageUrl(country: string, city: string): string {
   const keyword = (city || country || '여행').trim();
   return `https://loremflickr.com/600/400/${encodeURIComponent(keyword)}`;
 }
 
-/**
- * Process itinerary day stops using server-provided coordinates to produce map data.
- */
-export function processCourseStopsMapData(
-  stops: ItineraryStop[] = [],
-  city: string = '',
-): ProcessedCourseMapData {
-  if (!stops || stops.length === 0) {
-    const defaultRegion = calculateRegion([]);
-    return {
-      coordinates: [],
-      region: defaultRegion,
-    };
-  }
-
-  const rawStops: MapCoordinate[] = stops
-    .filter((stop) =>
-      isValidCoordinate({
-        latitude: stop.place?.latitude,
-        longitude: stop.place?.longitude,
-      }),
-    )
-    .map((stop, index) => ({
-      latitude: stop.place.latitude,
-      longitude: stop.place.longitude,
-      placeName: stop.place.placeName,
-      sequence: stop.sequence ?? index + 1,
-    }));
-
-  const coordinates = rawStops;
-  const region = calculateRegion(coordinates);
-
-  logger.info(
-    `[CourseService] Final processed map data: ${coordinates.length} valid coordinates for city "${city}"`,
-  );
-
-  return {
-    coordinates,
-    region,
-  };
+/** Keep signed map URLs intact. Reject local resources and non-HTTPS URLs. */
+export function getCourseMapImageUrl(
+  value: string | null | undefined,
+): string | null {
+  const uri = typeof value === 'string' ? value.trim() : '';
+  return /^https:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/i.test(uri) ? uri : null;
 }

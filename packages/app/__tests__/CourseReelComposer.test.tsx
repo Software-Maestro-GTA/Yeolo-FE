@@ -42,16 +42,16 @@ jest.mock('../src/components/course/ReelRouteMap', () => ({
     mockMapCallbacks(onReady);
     React.useEffect(() => {
       if (mockHoldMap) {
+        onReady(undefined);
+        return mockMapCleanup;
+      }
+      if (!day.mapImageUrl) {
         onReady(null);
         return mockMapCleanup;
       }
       onReady({
         uri: 'file:///map.png',
-        points: day.stops.map((stop) => ({
-          x: stop.sequence / 10,
-          y: 0.4,
-          label: String(stop.sequence),
-        })),
+        points: [],
       });
       return mockMapCleanup;
     }, [day, onReady]);
@@ -227,15 +227,16 @@ describe('CourseReelComposer', () => {
       },
       { title: '', caption: '', uri: 'file:///sea.jpg', number: undefined },
     ]);
-    expect(plan.scenes.at(-1)?.points.map(({ label }) => label)).toEqual([
-      '1',
-      '2',
-    ]);
+    expect(plan.scenes.at(-1)).toMatchObject({
+      kind: 'route',
+      uri: 'file:///map.png',
+      points: [],
+    });
     await fireEvent.press(ui.getByTestId('reel-back'));
     await fireEvent.press(ui.getByTestId('reel-day-2'));
     expect(ui.queryByTestId('reel-photo-야경')).toBeNull();
   });
-  it('순서만 초기화할 때 같은 지도 캡처를 재사용한다', async () => {
+  it('순서만 초기화할 때 같은 정적 지도를 재사용한다', async () => {
     const ui = await mount();
     await fireEvent.press(ui.getByTestId('reel-photo-카페'));
     const captures = mockMapCleanup.mock.calls.length;
@@ -264,7 +265,7 @@ describe('CourseReelComposer', () => {
               sequence: index + 1,
               place: {
                 ...source.place,
-                googlePlaceId: `id${index}`,
+                placeId: `id${index}`,
                 placeName: `장소${index}`,
               },
             })),
@@ -300,7 +301,7 @@ describe('CourseReelComposer', () => {
       ui.getByTestId('reel-create').props.accessibilityState.disabled,
     ).toBe(false);
   });
-  it('편집 모드에서 순서를 바꾸면 사진·문구와 지도 번호·등장 순서가 함께 바뀐다', async () => {
+  it('편집 모드에서 순서를 바꾸면 사진·문구 순서가 바뀌고 이전 순서의 지도를 제외한다', async () => {
     jest
       .mocked(service.pickReelPhoto)
       .mockResolvedValueOnce('file:///cafe.jpg')
@@ -360,17 +361,16 @@ describe('CourseReelComposer', () => {
         number: '2',
       },
     ]);
-    const points = plan.scenes.at(-1)!.points;
-    expect(points.map(({ label, name }) => ({ label, name }))).toEqual([
-      { label: '1', name: '우리 바다' },
-      { label: '2', name: '우리 카페' },
+    expect(plan.scenes.map((scene) => scene.role)).toEqual([
+      'hook',
+      'stop',
+      'stop',
     ]);
-    expect(points[0].x).toBeGreaterThan(points[1].x);
     expect(
-      reelCourse.itinerary.days[0].stops.map((stop) => stop.place.latitude),
-    ).toEqual([35.02, 35.01]);
+      reelCourse.itinerary.days[0].stops.map((stop) => stop.place.placeId),
+    ).toEqual(['바다', '카페']);
   });
-  it('순서·삭제 초안을 날짜별로 보존하고 삭제 후 남은 장소로 지도와 영상 수를 갱신한다', async () => {
+  it('순서·삭제 초안을 날짜별로 보존하고 삭제한 장소가 나오는 지도를 제외한다', async () => {
     const ui = await mount();
     await fireEvent.press(ui.getByTestId('reel-photo-카페'));
     await fireEvent.press(ui.getByTestId('reel-photo-바다'));
@@ -389,8 +389,8 @@ describe('CourseReelComposer', () => {
     await fireEvent.press(ui.getByTestId('reel-remove-바다'));
     expect(ui.queryByTestId('reel-photo-바다')).toBeNull();
     expect(mockMapDays.mock.calls.at(-1)![0].stops).toHaveLength(1);
-    expect(mockMapDays.mock.calls.at(-1)![0].stops[0].place.latitude).toBe(
-      35.01,
+    expect(mockMapDays.mock.calls.at(-1)![0].stops[0].place.placeId).toBe(
+      '카페',
     );
     await fireEvent.press(ui.getByTestId('reel-day-2'));
     await fireEvent.press(ui.getByTestId('reel-day-1'));
@@ -402,9 +402,11 @@ describe('CourseReelComposer', () => {
     await ui.findByTestId('reel-save');
     const plan = jest.mocked(service.generateReel).mock.calls[0][0];
     expect(plan.scenes[0].title).toBe(reelCourse.title);
-    expect(plan.scenes.at(-1)?.points).toEqual([
-      expect.objectContaining({ label: '1', name: '우리 카페' }),
-    ]);
+    expect(plan.scenes.at(-1)).toMatchObject({
+      role: 'stop',
+      title: '우리 카페',
+    });
+    expect(plan.scenes.some((scene) => scene.kind === 'route')).toBe(false);
     expect(reelCourse.itinerary.days[0].stops).toHaveLength(2);
   });
   it('모든 항목을 삭제하면 빈 목록과 비활성 생성 버튼을 보여준다', async () => {
@@ -419,13 +421,48 @@ describe('CourseReelComposer', () => {
     ).toBe(true);
     expect(mockMapDays.mock.calls.at(-1)![0].stops).toHaveLength(0);
   });
-  it('삭제 후 새 지도 캡처가 끝나기 전에는 이전 지도 콜백으로 내보내지 않는다', async () => {
+  it('두 번째 장소만 골라도 마지막 정적 지도와 일치하는 방문 번호를 사용한다', async () => {
+    const ui = await mount();
+    await fireEvent.press(ui.getByTestId('reel-photo-바다'));
+    await fireEvent.press(ui.getByTestId('reel-create'));
+    await ui.findByTestId('reel-save');
+    const plan = jest.mocked(service.generateReel).mock.calls[0][0];
+    expect(plan.scenes[1]).toMatchObject({ title: '바다', number: '2' });
+    expect(plan.scenes.at(-1)).toMatchObject({
+      kind: 'route',
+      uri: 'file:///map.png',
+      points: [],
+    });
+  });
+  it('지도 URL이 없으면 사진만 미리 보고 내보낸다', async () => {
+    const course = {
+      ...reelCourse,
+      itinerary: {
+        days: [{ ...reelCourse.itinerary.days[0], mapImageUrl: null }],
+      },
+    };
+    const ui = await render(
+      <CourseReelComposer course={course} initialDay={1} onClose={jest.fn()} />,
+    );
+    await fireEvent.press(ui.getByTestId('reel-photo-카페'));
+    expect(
+      ui.getByTestId('reel-preview-open').props.accessibilityState.disabled,
+    ).toBe(false);
+    await fireEvent.press(ui.getByTestId('reel-create'));
+    await ui.findByTestId('reel-save');
+    expect(
+      jest
+        .mocked(service.generateReel)
+        .mock.calls[0][0].scenes.map((scene) => scene.role),
+    ).toEqual(['hook', 'stop']);
+  });
+  it('날짜 변경 후 새 지도를 불러오기 전에는 이전 지도 콜백으로 내보내지 않는다', async () => {
     const ui = await mount();
     await fireEvent.press(ui.getByTestId('reel-photo-카페'));
     const oldReady = mockMapCallbacks.mock.calls.at(-1)![0];
     mockHoldMap = true;
-    await fireEvent.press(ui.getByTestId('reel-edit-toggle'));
-    await fireEvent.press(ui.getByTestId('reel-remove-바다'));
+    await fireEvent.press(ui.getByTestId('reel-day-2'));
+    await fireEvent.press(ui.getByTestId('reel-photo-야경'));
     expect(
       ui.getByTestId('reel-create').props.accessibilityState.disabled,
     ).toBe(true);
@@ -457,7 +494,7 @@ describe('CourseReelComposer', () => {
           ...day,
           stops: day.stops.map((stop) => ({
             ...stop,
-            place: { ...stop.place, googlePlaceId: '' },
+            place: { ...stop.place, placeId: '' },
           })),
         })),
       },

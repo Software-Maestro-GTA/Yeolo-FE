@@ -116,7 +116,7 @@ export function DestinationPickerSheet({
   const entranceStyle = useSheetEntrance(visible && sessionReady);
   const [country, setCountry] = useState(initialCountry);
   const [keyword, setKeyword] = useState('');
-  const [debouncedKeyword, setDebouncedKeyword] = useState('');
+  const [submittedKeyword, setSubmittedKeyword] = useState('');
   const favorites = useDestinationFavorites(visible);
   const favoriteKeys = new Set(favorites.favorites.map(destinationKey));
   const isFavoritesCategory = country === FAVORITES_CATEGORY;
@@ -129,16 +129,11 @@ export function DestinationPickerSheet({
   const apiUrl = process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
   useEffect(() => {
     setSessionReady(visible);
-    if (visible) {
-      setCountry(initialCountry);
-      setKeyword('');
-      setDebouncedKeyword('');
-    }
+    if (visible) setCountry(initialCountry);
+    setKeyword('');
+    setSubmittedKeyword('');
   }, [visible, initialCountry]);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedKeyword(keyword.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [keyword]);
+  const isSearching = Boolean(keyword.trim());
   const countries = useQuery({
     queryKey: ['destination-countries', apiUrl],
     queryFn: () => fetchCountriesApi(apiUrl),
@@ -149,22 +144,32 @@ export function DestinationPickerSheet({
     queryKey: ['destination-cities', apiUrl, country],
     queryFn: () => fetchCitiesApi(apiUrl, country),
     enabled:
-      visible && Boolean(country) && !isFavoritesCategory && !debouncedKeyword,
+      visible && Boolean(country) && !isFavoritesCategory && !isSearching,
     retry: false,
   });
   const search = useQuery({
-    queryKey: ['destination-search', apiUrl, debouncedKeyword],
+    queryKey: ['destination-search', apiUrl, submittedKeyword],
     queryFn: ({ signal }) =>
-      searchLocationsApi(apiUrl, debouncedKeyword, signal),
-    enabled: visible && Boolean(debouncedKeyword),
+      searchLocationsApi(apiUrl, submittedKeyword, signal),
+    enabled: visible && Boolean(submittedKeyword),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
-  const isSearching = Boolean(keyword.trim());
+  const submitSearch = () => {
+    if (!isSearching || search.isFetching) return;
+    Keyboard.dismiss();
+    if (submittedKeyword) {
+      void search.refetch();
+    } else {
+      setSubmittedKeyword(keyword.trim());
+    }
+  };
   const showingFavorites = isFavoritesCategory && !isSearching;
   const currentQuery = isSearching ? search : country ? cities : countries;
   const isLoading = showingFavorites
     ? favorites.isLoading
-    : currentQuery.isFetching || keyword.trim() !== debouncedKeyword;
+    : currentQuery.isFetching;
   const hasError = showingFavorites
     ? favorites.error === 'load'
     : currentQuery.isError;
@@ -287,12 +292,30 @@ export function DestinationPickerSheet({
               </Pressable>
             </View>
             <View style={styles.searchField}>
-              <FigmaAsset source={SearchSvg} width={14.891} height={16.9999} />
+              <Pressable
+                testID='destination-search-submit'
+                style={styles.iconButton}
+                accessibilityRole='button'
+                accessibilityLabel={COURSE_UI.DESTINATION_SEARCH_SUBMIT}
+                disabled={!isSearching || search.isFetching}
+                onPress={submitSearch}>
+                <FigmaAsset
+                  source={SearchSvg}
+                  width={14.891}
+                  height={16.9999}
+                />
+              </Pressable>
               <TextInput
                 testID='destination-search'
                 style={styles.searchInput}
                 value={keyword}
-                onChangeText={setKeyword}
+                onChangeText={(text) => {
+                  setKeyword(text);
+                  setSubmittedKeyword('');
+                }}
+                maxLength={APP_CONFIG.LOCATION_KEYWORD_MAX_LENGTH}
+                returnKeyType='search'
+                onSubmitEditing={submitSearch}
                 placeholder={COURSE_UI.DESTINATION_SEARCH}
                 placeholderTextColor={palette.mutedText}
                 accessibilityLabel={COURSE_UI.DESTINATION_SEARCH}
@@ -399,7 +422,11 @@ export function DestinationPickerSheet({
                 </View>
               )}
               <View style={styles.cityPane}>
-                {isLoading ? (
+                {isSearching && !submittedKeyword ? (
+                  <Text style={styles.feedbackText}>
+                    {COURSE_UI.DESTINATION_SEARCH_HINT}
+                  </Text>
+                ) : isLoading ? (
                   <ActivityIndicator
                     style={styles.feedback}
                     color={palette.primary}
@@ -548,10 +575,10 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     minHeight: 54,
     borderRadius: 16,
-    paddingHorizontal: 16,
+    paddingLeft: 2,
+    paddingRight: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
     backgroundColor: palette.gray100,
   },
   searchInput: {

@@ -1,50 +1,26 @@
 /**
  * @file courseServiceMap.test.ts
- * @description Course map preparation retains verified coordinates even when multiple venues share a location.
+ * @description 코스 상세와 릴스에 공통으로 사용하는 서버 정적 지도 URL 검증입니다.
  */
-import type { ItineraryStop } from '@yeolo/common';
-import { processCourseStopsMapData } from '../src/services/courseService';
+import { getCourseMapImageUrl } from '../src/services/courseService';
 
-it('겹치거나 가까운 장소의 원래 좌표와 순서를 보존하고 누락 좌표만 제외한다', () => {
-  const coordinates = [
-    { latitude: 35.01, longitude: 135.67 },
-    { latitude: 35.01, longitude: 135.67 },
-    { latitude: 35.0101, longitude: 135.6701 },
-    { latitude: 0, longitude: 0 },
-  ];
-  const stops: ItineraryStop[] = coordinates.map((coordinate, index) => ({
-    sequence: index + 1,
-    arrivalTime: '10:00',
-    stayMinutes: 30,
-    memo: '',
-    reason: '',
-    cost: 0,
-    transportToNext: {
-      type: 'walking',
-      distance: 0,
-      minutes: 0,
-      cost: 0,
-      memo: null,
-    },
-    place: {
-      googlePlaceId: `place-${index}`,
-      placeName: `장소 ${index + 1}`,
-      category: 'SPOT',
-      ...coordinate,
-    },
-  }));
-  const result = processCourseStopsMapData(stops, '교토');
-  expect(result.coordinates).toEqual(
-    coordinates.slice(0, 3).map((coordinate, index) => ({
-      ...coordinate,
-      placeName: `장소 ${index + 1}`,
-      sequence: index + 1,
-    })),
-  );
-  expect(
-    stops.map((stop) => ({
-      latitude: stop.place.latitude,
-      longitude: stop.place.longitude,
-    })),
-  ).toEqual(coordinates);
+it('서명된 URL과 마커 순서를 그대로 유지한다', () => {
+  const url =
+    'https://maps.example.com/map?markers=place_id%3Axyz%7Cplace_id%3Aabc&signature=abc%2B=';
+  expect(getCourseMapImageUrl(' ' + url + ' ')).toBe(url);
 });
+
+it.each([
+  null,
+  undefined,
+  '',
+  ' ',
+  'http://example.com',
+  'not-a-map',
+  'file:///tmp/img',
+  'https://',
+  'https:// invalid.url',
+])(
+  '유효한 HTTPS 이미지 URL을 받지 못하면 %p에서 대체 화면으로 전환한다',
+  (url) => expect(getCourseMapImageUrl(url)).toBeNull(),
+);

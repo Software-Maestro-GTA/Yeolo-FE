@@ -20,7 +20,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import {
   getPlaceCategoryLabel,
-  logger,
   type ItineraryStop,
   type ItineraryPlace,
 } from '@yeolo/common';
@@ -35,6 +34,14 @@ export interface ItineraryTimelineItemProps {
   isLast: boolean;
 }
 
+// Old cached courses may still contain internal UUIDs, which Maps cannot resolve.
+function getMapsPlaceId(place?: ItineraryPlace) {
+  const id = place?.placeId?.trim();
+  return id && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+    ? id
+    : undefined;
+}
+
 /** Displays one real itinerary stop and its onward journey, without fabricating arrival times or fees. */
 export const ItineraryTimelineItem: React.FC<ItineraryTimelineItemProps> = ({
   stop,
@@ -47,12 +54,17 @@ export const ItineraryTimelineItem: React.FC<ItineraryTimelineItemProps> = ({
   const reason = stop.reason?.trim();
   const memo = stop.memo?.trim();
   const distinctMemo = Boolean(memo && memo !== reason);
+  const originId = getMapsPlaceId(place);
+  const destinationId = getMapsPlaceId(nextPlace);
+  const origin = place?.placeName?.trim() || originId;
+  const destination = nextPlace?.placeName?.trim() || destinationId;
   const unknownTransport = transport?.type === 'unknown';
   const hasTransport =
     !isLast &&
-    transport &&
-    transport.type !== 'none' &&
-    (unknownTransport || transport.minutes == null || transport.minutes > 0);
+    (transport
+      ? transport.type !== 'none' &&
+        (unknownTransport || transport.minutes == null || transport.minutes > 0)
+      : Boolean(origin && destination));
   const transportCost =
     transport?.type === 'walking'
       ? UI_STRINGS.COURSE_DETAIL.FREE_WALKING
@@ -60,37 +72,16 @@ export const ItineraryTimelineItem: React.FC<ItineraryTimelineItemProps> = ({
         ? `₩${transport.cost.toLocaleString()}`
         : UI_STRINGS.COURSE_DETAIL.SEPARATE_TRANSIT_COST;
   const openMap = () => {
-    const googlePlaceId = place?.googlePlaceId?.trim();
-    const query = place?.placeName?.trim() || googlePlaceId;
-    if (!query) {
+    if (!origin) {
       Alert.alert(COURSE_UI.MAP_ERROR);
       return;
     }
-    const googlePlaceIdParam = googlePlaceId
-      ? `&query_place_id=${encodeURIComponent(googlePlaceId)}`
+    const placeIdParam = originId
+      ? `&query_place_id=${encodeURIComponent(originId)}`
       : '';
-    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}${googlePlaceIdParam}`;
-    logger.info('[GoogleMaps] Open place', {
-      sequence: stop.sequence,
-      sourcePlace: {
-        placeName: place?.placeName,
-        googlePlaceId: place?.googlePlaceId,
-        latitude: place?.latitude,
-        longitude: place?.longitude,
-      },
-      searchParams: {
-        api: '1',
-        query,
-        ...(googlePlaceId ? { query_place_id: googlePlaceId } : {}),
-      },
-      url,
-    });
+    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(origin)}${placeIdParam}`;
     void Linking.openURL(url).catch(() => Alert.alert(COURSE_UI.MAP_ERROR));
   };
-  const originId = place?.googlePlaceId?.trim();
-  const destinationId = nextPlace?.googlePlaceId?.trim();
-  const origin = place?.placeName?.trim() || originId;
-  const destination = nextPlace?.placeName?.trim() || destinationId;
   const openDirections = () => {
     if (!origin || !destination) return;
     const params = [
@@ -194,18 +185,20 @@ export const ItineraryTimelineItem: React.FC<ItineraryTimelineItemProps> = ({
       </View>
       {hasTransport && (
         <View style={styles.transitCard} testID='transit-card'>
-          {transport.type === 'unknown' ? (
+          {!transport || transport.type === 'unknown' ? (
             <>
-              <View style={styles.metadata}>
-                <Ionicons
-                  name='help-circle-outline'
-                  size={18}
-                  color={palette.subText}
-                />
-                <Text style={styles.metadataText}>
-                  {COURSE_UI.ROUTE_UNAVAILABLE}
-                </Text>
-              </View>
+              {unknownTransport && (
+                <View style={styles.metadata}>
+                  <Ionicons
+                    name='help-circle-outline'
+                    size={18}
+                    color={palette.subText}
+                  />
+                  <Text style={styles.metadataText}>
+                    {COURSE_UI.ROUTE_UNAVAILABLE}
+                  </Text>
+                </View>
+              )}
               {Boolean(origin && destination) && (
                 <Pressable
                   accessibilityRole='link'

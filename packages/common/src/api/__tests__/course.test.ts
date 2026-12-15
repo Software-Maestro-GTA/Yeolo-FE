@@ -107,6 +107,7 @@ describe('Course API Unit Tests (API-COURSE-1~4)', () => {
                       {
                         day: 1,
                         date: '2026-11-01',
+                        mapImageUrl: 'https://maps.test/day-1.png',
                         stops: [
                           {
                             sequence: 1,
@@ -115,18 +116,9 @@ describe('Course API Unit Tests (API-COURSE-1~4)', () => {
                             reason: '도쿄 야경 명소',
                             cost: 25000,
                             place: {
-                              googlePlaceId: 'ChIJ_course_test_place',
+                              placeId: 'ChIJ_course_test_place',
                               placeName: '시부야 스카이',
                               category: '관광명소',
-                              latitude: 35.658,
-                              longitude: 139.7016,
-                            },
-                            transportToNext: {
-                              type: 'none',
-                              distance: null,
-                              minutes: null,
-                              cost: null,
-                              memo: null,
                             },
                           },
                         ],
@@ -150,8 +142,11 @@ describe('Course API Unit Tests (API-COURSE-1~4)', () => {
       expect(detail.totalCost).toBe(450000);
       expect(detail.totalCostExRate).toBe(49500);
       expect(detail.exRateIcon).toBe('¥');
+      expect(detail.itinerary.days[0].mapImageUrl).toBe(
+        'https://maps.test/day-1.png',
+      );
       expect(detail.itinerary.days[0].stops[0].cost).toBe(25000);
-      expect(detail.itinerary.days[0].stops[0].place.googlePlaceId).toBe(
+      expect(detail.itinerary.days[0].stops[0].place.placeId).toBe(
         'ChIJ_course_test_place',
       );
     });

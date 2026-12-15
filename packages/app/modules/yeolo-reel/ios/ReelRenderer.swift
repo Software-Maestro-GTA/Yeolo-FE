@@ -119,9 +119,9 @@ final class ReelRenderer {
     let hero = scene["role"] as? String == "hook"
     if route {
       let card = CGRect(x:v("mapX",26),y:v("mapY",306),width:v("mapSize",668),height:v("mapSize",668))
-      ctx.saveGState(); UIBezierPath(roundedRect:card,cornerRadius:v("mapRadius",24)).addClip()
-      image?.draw(in:card)
-      ctx.restoreGState()
+      if let image {
+        image.draw(in: AVMakeRect(aspectRatio: image.size, insideRect: card))
+      }
       if let points = scene["points"] as? [[String:Any]] {
         let time = fraction * CGFloat(scene["seconds"] as? Double ?? 4)
         for (index, point) in points.enumerated() {

@@ -9,7 +9,7 @@ import BookingShadeSvg from '../../assets/images/figma-course/booking-shade.svg'
 import BookingArrowSvg from '../../assets/images/figma-course/booking-arrow.svg';
 import TicketShadeSvg from '../../assets/images/figma-course/ticket-shade.svg';
 import { Text } from '../components/common/Typography';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   StyleSheet,
   Image,
@@ -43,7 +43,6 @@ import {
   useCourseDetailQuery,
   useCreateShareLinkMutation,
 } from '../hooks/queries';
-import { processCourseStopsMapData } from '../services';
 import { palette } from '../theme/colors';
 import { COURSE_UI } from '../constants/courseUiStrings';
 import { FigmaAsset } from '../components/common/FigmaAsset';
@@ -103,8 +102,22 @@ export function CourseDetailScreen({
   const scrollOffset = React.useRef(new Animated.Value(0)).current;
   const [introHeight, setIntroHeight] = useState(0);
   const [controlsDetailsHeight, setControlsDetailsHeight] = useState(0);
-  // Move the fixed-size header on the UI thread. Clipping the upper map strip
-  // avoids resizing native maps or racing scroll events against JS layout.
+  // Shrink the entire map with the sticky header so no pins are clipped.
+  const mapScale = React.useMemo(
+    () =>
+      scrollOffset.interpolate({
+        inputRange: [
+          introHeight,
+          introHeight + COURSE_MAP_EXPANDED_HEIGHT - COURSE_MAP_COMPACT_HEIGHT,
+        ],
+        outputRange: [
+          1,
+          COURSE_MAP_COMPACT_HEIGHT / COURSE_MAP_EXPANDED_HEIGHT,
+        ],
+        extrapolate: 'clamp',
+      }),
+    [scrollOffset, introHeight],
+  );
   const controlsTranslateY = React.useMemo(
     () =>
       scrollOffset.interpolate({
@@ -272,15 +285,6 @@ export function CourseDetailScreen({
     onViewStateChange?.(state);
   };
   const [reelOpen, setReelOpen] = useState(false);
-  const [isMapInteracting, setIsMapInteracting] = useState<boolean>(false);
-  const handleMapInteractionStart = useCallback(
-    () => setIsMapInteracting(true),
-    [],
-  );
-  const handleMapInteractionEnd = useCallback(
-    () => setIsMapInteracting(false),
-    [],
-  );
   useEffect(() => {
     if (!course) return;
     const days = course?.itinerary?.days;
@@ -307,17 +311,6 @@ export function CourseDetailScreen({
 
   const currentDayData = course?.itinerary?.days?.find(
     (d) => d.day === selectedDay,
-  );
-
-  const mapData = useMemo(
-    () =>
-      currentDayData?.stops
-        ? processCourseStopsMapData(
-            currentDayData.stops,
-            course?.destinationCity,
-          )
-        : { coordinates: [], region: undefined },
-    [currentDayData?.stops, course?.destinationCity],
   );
 
   if (isLoading) {
@@ -484,7 +477,6 @@ export function CourseDetailScreen({
               ? `stop-${selectedDay}-${row.stop.sequence}-${row.index}`
               : row.kind
           }
-          scrollEnabled={!isMapInteracting}
           showsVerticalScrollIndicator={false}
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { y: scrollOffset } } }],
@@ -624,10 +616,8 @@ export function CourseDetailScreen({
             ]}>
             <View style={styles.controls} testID='course-sticky-controls'>
               <CourseMiniMapView
-                stopCoordinates={mapData.coordinates}
-                mapRegion={mapData.region}
-                onInteractionStart={handleMapInteractionStart}
-                onInteractionEnd={handleMapInteractionEnd}
+                mapImageUrl={currentDayData?.mapImageUrl ?? null}
+                scale={mapScale}
               />
               <View
                 style={styles.controlsDetails}
@@ -721,7 +711,7 @@ export function CourseDetailScreen({
               </View>
             </View>
           </Animated.View>
-          {/* Round the newly exposed map edge without resizing its native surface. */}
+          {/* Keep the clipped top corners rounded while scrolling. */}
           <Animated.View
             pointerEvents='none'
             style={[

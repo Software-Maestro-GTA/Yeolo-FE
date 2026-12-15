@@ -80,7 +80,7 @@ export const APP_CONFIG = {
   DEFAULT_USER_EMAIL: 'user@yeolo.com',
   DEFAULT_SUPPORT_EMAIL: 'yeolotrip@gmail.com',
   /** Maximum representative metadata records sent for taste analysis */
-  ANALYSIS_PHOTO_LIMIT: 100,
+  ANALYSIS_PHOTO_LIMIT: 20,
   /** Initial sampling heuristics; calibrate against real libraries and recommendation quality. */
   PHOTO_SAMPLING: {
     LOOKBACK_DAYS: 365,
@@ -96,15 +96,9 @@ export const APP_CONFIG = {
   },
   /** Default staleTime for TanStack Query (5 minutes) */
   QUERY_STALE_TIME: 5 * 60 * 1000,
-  AUTOCOMPLETE_DEBOUNCE_MS: 300,
-  MAP_MARKER_SETTLE_MS: 100,
-  /** Default fallback map region (Seoul City Hall) for in-app mini map view */
-  DEFAULT_MAP_REGION: {
-    latitude: 37.5665,
-    longitude: 126.978,
-    latitudeDelta: 0.0922,
-    longitudeDelta: 0.0421,
-  },
+  LOCATION_KEYWORD_MAX_LENGTH: 100,
+  /** Delays after the first failed GET. Waiting offline consumes no retries. */
+  SSE_RETRY_DELAYS_MS: [1000, 2000],
 } as const;
 
 /**
@@ -122,7 +116,6 @@ export const getPlatformElevation = (elevation: number): number => {
 };
 
 export const ANALYSIS_PHOTO_LIMIT = APP_CONFIG.ANALYSIS_PHOTO_LIMIT;
-export const DEFAULT_MAP_REGION = APP_CONFIG.DEFAULT_MAP_REGION;
 export const DEFAULT_SUPPORT_EMAIL = APP_CONFIG.DEFAULT_SUPPORT_EMAIL;
 export const DEFAULT_API_URL = APP_CONFIG.DEFAULT_API_URL;
 export const INVITE_BASE_URL = APP_CONFIG.INVITE_BASE_URL;

@@ -4,20 +4,29 @@
  */
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import NetInfo, {
+  type NetInfoState,
+  type NetInfoChangeHandler,
+} from '@react-native-community/netinfo';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { requireOptionalNativeModule } from 'expo';
 import { logEvent } from '@react-native-firebase/analytics';
 import { AppState, type AppStateStatus } from 'react-native';
 import {
   ApiError,
+  JobStreamTerminalError,
   CourseStreamError,
   createCourseStreamApi,
   reconnectCourseGenerationStream,
   useCourseStore,
 } from '@yeolo/common';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createBackgroundCourseStreamApi } from '../src/services/courseBackgroundService';
+import {
+  createBackgroundCourseStreamApi,
+  reconnectPendingCourseStream,
+} from '../src/services/courseBackgroundService';
 import { useCourseCreateMutation } from '../src/hooks/queries/useCourseMutations';
+import { cancelSseJobs } from '../src/services/sseRecovery';
 import { UI_STRINGS } from '../src/constants/strings';
 import { createTestQueryClient } from './test-utils';
 
@@ -86,6 +95,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
   AppState.currentState = initialAppState;
 });
@@ -98,6 +108,7 @@ it.each([
 ] as const)(
   'classifies a failure after %s (transport=%s) without masking server errors',
   async (state, transportFailure, expectedReason) => {
+    jest.useFakeTimers();
     let fail!: (error: Error) => void;
     (createCourseStreamApi as jest.Mock).mockImplementation(
       () =>
@@ -121,10 +132,11 @@ it.each([
         ? new CourseStreamError(500, 'connection lost', 'connection_lost')
         : new ApiError(500, 'server generation failed'),
     );
+    await jest.advanceTimersByTimeAsync(3000);
     await expect(pending).resolves.toBeNull();
     expect(useCourseStore.getState().errorReason).toBe(expectedReason);
     if (transportFailure) {
-      expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+      expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(3);
     } else {
       expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
       expect(useCourseStore.getState().error).toBe('server generation failed');
@@ -142,6 +154,7 @@ it.each([
       );
     await waitFor(() => expect(createCourseStreamApi).toHaveBeenCalledTimes(2));
     fail(new CourseStreamError(500, 'next connection lost', 'connection_lost'));
+    await jest.advanceTimersByTimeAsync(3000);
     await expect(next).resolves.toBeNull();
     expect(useCourseStore.getState().errorReason).toBe('connection_lost');
     expect(appStateListeners.size).toBe(0);
@@ -186,6 +199,153 @@ it('reconnects a disconnected request with the saved start ID before reporting f
   expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
   expect(await AsyncStorage.getItem(jobKey)).toBeNull();
   expect(useCourseStore.getState().error).toBeNull();
+});
+
+it('waits offline, then resumes one GET with the current token when foreground and network recover', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'owner' })],
+    ['accessToken', 'test-token'],
+  ]);
+  let online!: NetInfoChangeHandler;
+  const unsubscribe = jest.fn();
+  jest.mocked(NetInfo.refresh).mockResolvedValueOnce({
+    isConnected: true,
+    isInternetReachable: false,
+  } as NetInfoState);
+  jest.mocked(NetInfo.addEventListener).mockImplementationOnce((listener) => {
+    online = listener;
+    return unsubscribe;
+  });
+  jest
+    .mocked(createCourseStreamApi)
+    .mockRejectedValueOnce(
+      new CourseStreamError(500, 'interrupted', 'connection_lost'),
+    );
+  jest
+    .mocked(reconnectCourseGenerationStream)
+    .mockResolvedValueOnce('existing-course');
+  const result = createBackgroundCourseStreamApi(
+    'https://api.test',
+    'test-token',
+    payload,
+  );
+  await waitFor(() => expect(NetInfo.addEventListener).toHaveBeenCalled());
+  expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
+  changeAppState('background');
+  await AsyncStorage.setItem('accessToken', 'renewed-token');
+  const restored = {
+    isConnected: true,
+    isInternetReachable: true,
+  } as NetInfoState;
+  online(restored);
+  online(restored);
+  await Promise.resolve();
+  expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
+  changeAppState('active');
+  await expect(result).resolves.toBe('existing-course');
+  expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledWith(
+    'https://api.test',
+    'renewed-token',
+    jest.mocked(createCourseStreamApi).mock.calls[0][4]?.jobId,
+    expect.any(Object),
+    expect.any(Object),
+  );
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(appStateListeners.size).toBe(0);
+});
+
+it('cancels an offline recovery when the session ends without sending a GET', async () => {
+  const controller = new AbortController();
+  const unsubscribe = jest.fn();
+  jest.mocked(NetInfo.refresh).mockResolvedValueOnce({
+    isConnected: false,
+    isInternetReachable: false,
+  } as NetInfoState);
+  jest.mocked(NetInfo.addEventListener).mockReturnValueOnce(unsubscribe);
+  const result = reconnectPendingCourseStream(
+    'https://api.test',
+    'test-token',
+    null,
+    'job',
+    undefined,
+    controller.signal,
+  );
+  const rejected = expect(result).rejects.toThrow();
+  await waitFor(() => expect(NetInfo.addEventListener).toHaveBeenCalled());
+  controller.abort();
+  await rejected;
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
+  expect(appStateListeners.size).toBe(0);
+});
+
+it('stops retrying a terminal SSE error even if the event reports 500', async () => {
+  const terminal = new JobStreamTerminalError(500, 'generation failed');
+  jest.mocked(reconnectCourseGenerationStream).mockRejectedValueOnce(terminal);
+  await expect(
+    reconnectPendingCourseStream('https://api.test', 'test-token', null, 'job'),
+  ).rejects.toBe(terminal);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+});
+
+it('backs off for one and two seconds before resuming a transiently unavailable job', async () => {
+  jest.useFakeTimers();
+  jest
+    .mocked(reconnectCourseGenerationStream)
+    .mockRejectedValueOnce(new ApiError(503, 'temporarily unavailable'))
+    .mockRejectedValueOnce(new CourseStreamError(400, 'EOF', 'connection_lost'))
+    .mockResolvedValueOnce('resumed-course');
+  const result = reconnectPendingCourseStream(
+    'https://api.test',
+    'test-token',
+    null,
+    'job',
+  );
+  await jest.advanceTimersByTimeAsync(999);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(2000);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(2);
+  await jest.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toBe('resumed-course');
+  expect(
+    jest
+      .mocked(reconnectCourseGenerationStream)
+      .mock.calls.map((call) => call[2]),
+  ).toEqual(['job', 'job', 'job']);
+  expect(createCourseStreamApi).not.toHaveBeenCalled();
+});
+
+it('signing out cancels the owner’s retry but keeps the saved job for re-entry', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'owner' })],
+    ['accessToken', 'test-token'],
+  ]);
+  jest
+    .mocked(createCourseStreamApi)
+    .mockRejectedValueOnce(
+      new CourseStreamError(500, 'interrupted', 'connection_lost'),
+    );
+  jest.useFakeTimers();
+  const result = createBackgroundCourseStreamApi(
+    'https://api.test',
+    'test-token',
+    payload,
+  );
+  const failure = expect(result).rejects.toThrow();
+  await jest.advanceTimersByTimeAsync(500);
+  cancelSseJobs('other');
+  await jest.advanceTimersByTimeAsync(500);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(2);
+  cancelSseJobs('owner');
+  await failure;
+  await jest.advanceTimersByTimeAsync(2000);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(2);
+  expect(await AsyncStorage.getItem('sse-job:course:owner')).toBe(
+    jest.mocked(createCourseStreamApi).mock.calls[0][4]?.jobId,
+  );
+  expect(appStateListeners.size).toBe(0);
 });
 
 it('reports an expired job after GET and clears its ID without another POST', async () => {
@@ -336,6 +496,7 @@ it('reports actual SSE stages and preserves the original callbacks', async () =>
     payload,
     { onProgress: progress, onComplete: completed },
   );
+  jest.useFakeTimers();
   const id = native.startAsync.mock.calls[0][0];
   expect(native.updateAsync.mock.calls).toEqual([
     [id, '취향 조회', 0, 2],
@@ -360,6 +521,7 @@ it('aborts an expired request, ignores unrelated tasks, and releases the lease',
     payload,
   );
   await waitFor(() => expect(createCourseStreamApi).toHaveBeenCalled());
+  jest.useFakeTimers();
   const id = native.startAsync.mock.calls[0][0];
   const signal = (createCourseStreamApi as jest.Mock).mock.calls[0][4].signal;
   changeAppState('background');
@@ -373,8 +535,9 @@ it('aborts an expired request, ignores unrelated tasks, and releases the lease',
   expect(useCourseStore.getState().error).toBeNull();
   expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
   changeAppState('active');
+  await jest.advanceTimersByTimeAsync(3000);
   await rejected;
-  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(3);
   expect(native.finishAsync).toHaveBeenCalledWith(id, false);
   expect(remove).toHaveBeenCalledTimes(1);
   expect(appStateListeners.size).toBe(0);
@@ -497,8 +660,10 @@ it('logs one bounded failure for a background interruption and ignores duplicate
   await act(async () => {
     await expect(result.current.mutateAsync(payload)).resolves.toBeNull();
     changeAppState('background');
+    jest.useFakeTimers();
     fail(new CourseStreamError(500, 'raw connection error', 'connection_lost'));
     changeAppState('active');
+    await jest.advanceTimersByTimeAsync(3000);
     await expect(generation).resolves.toBeNull();
   });
 

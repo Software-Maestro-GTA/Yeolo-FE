@@ -138,6 +138,30 @@ test.each(['context', 'picker'])(
   },
 );
 
+test('예약 화면에서 키보드 검색으로 여행지를 고르면 검색한 국가와 도시가 입력된다', async () => {
+  jest.spyOn(commonApi, 'fetchCountriesApi').mockResolvedValue({
+    status: 200,
+    message: 'ok',
+    data: { countries: [{ countryName: '일본' }] },
+  });
+  const search = jest.spyOn(commonApi, 'searchLocationsApi').mockResolvedValue({
+    status: 200,
+    message: 'ok',
+    data: {
+      results: [{ countryName: '일본', cities: [{ cityName: '도쿄' }] }],
+    },
+  });
+  const ui = await render(<BookingScreen kind='ticket' onBack={jest.fn()} />);
+  await fireEvent(ui.getByLabelText(S.KEYWORD), 'pressIn');
+  const input = ui.getByTestId('destination-search');
+  await fireEvent.changeText(input, '도쿄');
+  expect(search).not.toHaveBeenCalled();
+  await fireEvent(input, 'submitEditing');
+  await fireEvent.press(await ui.findByText('일본 · 도쿄'));
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(ui.getByLabelText(S.KEYWORD).props.value).toBe('일본  |  도쿄');
+});
+
 test.each(['pressIn', 'focus'])(
   '투어·티켓 입력창 %s로 공통 국가·도시 선택창을 열고 선택한 도시로 검색한다',
   async (event) => {

@@ -18,6 +18,7 @@ import {
   handlePanResponderRelease,
 } from '../src/navigation/NavigationRoot';
 import { AuthContext } from '../src/context';
+import { trackSseJob } from '../src/services/sseRecovery';
 import * as courseBackgroundService from '../src/services/courseBackgroundService';
 import { renderWithQueryClient as render } from './test-utils';
 
@@ -470,6 +471,33 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
     expect(ui.getByText('Create Course')).toBeTruthy();
     expect(ui.getByTestId('course-interruption-notice')).toBeTruthy();
     expect(ui.queryByTestId('course-generation-status')).toBeNull();
+  });
+
+  it('로그아웃하면 실행 중인 분석과 코스 작업의 연결 대기를 취소한다', async () => {
+    const userId = 'job-owner';
+    const signedIn = { ...mockAuthContext, user: { userId } };
+    const ui = await render(
+      <AuthContext.Provider value={signedIn as any}>
+        <NavigationRoot />
+      </AuthContext.Provider>,
+    );
+    const course = new AbortController();
+    const taste = new AbortController();
+    const releaseCourse = trackSseJob(userId, course);
+    const releaseTaste = trackSseJob(userId, taste);
+    try {
+      await ui.rerender(
+        <AuthContext.Provider
+          value={{ ...signedIn, isAuthenticated: false, user: null } as any}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(course.signal.aborted).toBe(true);
+      expect(taste.signal.aborted).toBe(true);
+    } finally {
+      releaseCourse();
+      releaseTaste();
+    }
   });
 
   it('로그아웃 후에는 완료된 이전 계정의 진행 카드를 표시하지 않는다', async () => {
