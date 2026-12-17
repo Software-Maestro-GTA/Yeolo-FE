@@ -51,8 +51,13 @@ export const COURSE_UI = {
   DELETE_DESCRIPTION: '삭제된 코스는 다시 복구할 수 없어요',
   DELETE_ERROR: '코스를 삭제하지 못했어요. 다시 시도해 주세요.',
   MAP_LABEL: '선택한 날짜의 여행 코스 지도',
+  DAY_PLACES_OPEN: 'Google 지도에서 선택한 날짜의 방문지 보기',
   MAP_ERROR: '지도를 불러올 수 없습니다.',
   MAP_OPEN: '지도에서 장소 보기',
+  DAY_MAP_OPEN: 'Google 지도에서 보기',
+  DAY_MAP_SEGMENT: (first: number, last: number) =>
+    `Google 지도 · ${first === last ? first : `${first}–${last}`}번째 장소`,
+  MAP_REFRESH: '지도 새로고침',
   ROUTE_UNAVAILABLE: '이동 경로를 확인할 수 없어요',
   DIRECTIONS_OPEN: 'Google 지도에서 길찾기',
   UNKNOWN_PLACE: '장소명 없음',

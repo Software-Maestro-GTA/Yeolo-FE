@@ -1,6 +1,6 @@
 /**
  * @file CourseDetailScreen.tsx
- * @description Renders course timelines with native scroll clipping, verified currency totals and safe booking/share actions.
+ * @description Renders the course timeline, daily map and links, currency totals, booking and sharing.
  */
 import BackSvg from '../../assets/images/figma-course/back.svg';
 import ShareSvg from '../../assets/images/figma-course/share.svg';
@@ -29,7 +29,7 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
-import type { ItineraryStop, BookingKind } from '@yeolo/common';
+import { ApiError, type ItineraryStop, type BookingKind } from '@yeolo/common';
 import {
   CourseMiniMapView,
   CourseDayTabs,
@@ -52,6 +52,7 @@ import {
   courseBookingContext,
   type OpenBooking,
 } from '../services/bookingService';
+import { getCourseMapImageUrl, isDayMapStop } from '../services/courseService';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path } from 'react-native-svg';
@@ -101,7 +102,7 @@ export function CourseDetailScreen({
   const detailList = React.useRef<FlatList<DetailRow>>(null);
   const scrollOffset = React.useRef(new Animated.Value(0)).current;
   const [introHeight, setIntroHeight] = useState(0);
-  const [controlsDetailsHeight, setControlsDetailsHeight] = useState(0);
+  const [controlsHeight, setControlsHeight] = useState(0);
   // Shrink the entire map with the sticky header so no pins are clipped.
   const mapScale = React.useMemo(
     () =>
@@ -137,20 +138,12 @@ export function CourseDetailScreen({
       }),
     [scrollOffset, introHeight],
   );
+  // The compact Google Maps links take less space than the image.
   const controlsSpacerStyle = React.useMemo(
-    () =>
-      StyleSheet.create({
-        spacer: {
-          height:
-            COURSE_MAP_EXPANDED_HEIGHT +
-            controlsDetailsHeight +
-            styles.controls.gap +
-            styles.controls.paddingBottom,
-        },
-      }).spacer,
-    [controlsDetailsHeight],
+    () => StyleSheet.create({ spacer: { height: controlsHeight } }).spacer,
+    [controlsHeight],
   );
-  const cornersTranslateY = React.useMemo(
+  const stickyTranslateY = React.useMemo(
     () =>
       scrollOffset.interpolate({
         inputRange: [0, Math.max(introHeight, 1)],
@@ -187,8 +180,19 @@ export function CourseDetailScreen({
     isLoading,
     error,
     refetch,
+    isRefetching,
   } = useCourseDetailQuery({
     courseId,
+    options: {
+      refetchOnMount: ({ state }) =>
+        state.data?.itinerary?.days?.some(
+          (day) =>
+            day.stops?.some(isDayMapStop) &&
+            !getCourseMapImageUrl(day.mapImageUrl),
+        )
+          ? 'always'
+          : true,
+    },
   });
 
   const createShareLinkMutation = useCreateShareLinkMutation();
@@ -312,6 +316,15 @@ export function CourseDetailScreen({
   const currentDayData = course?.itinerary?.days?.find(
     (d) => d.day === selectedDay,
   );
+  const mapImageUrl = getCourseMapImageUrl(currentDayData?.mapImageUrl);
+  const refreshMap = async () => {
+    const result = await refetch({ cancelRefetch: false });
+    if (result.isError) return false;
+    const refreshedDay = result.data?.itinerary?.days?.find(
+      (day) => day.day === selectedDay,
+    );
+    return getCourseMapImageUrl(refreshedDay?.mapImageUrl) === mapImageUrl;
+  };
 
   if (isLoading) {
     return (
@@ -322,7 +335,11 @@ export function CourseDetailScreen({
     );
   }
 
-  if (error || !course) {
+  // Do not discard a loaded itinerary on transient map refresh errors.
+  if (
+    !course ||
+    (error instanceof ApiError && [401, 403, 404, 426].includes(error.status))
+  ) {
     return (
       <View style={[styles.screenContainer, styles.centerContainer]}>
         <Text style={styles.errorText}>
@@ -611,20 +628,32 @@ export function CourseDetailScreen({
               {
                 top: introHeight,
                 opacity: introHeight > 0 ? 1 : 0,
-                transform: [{ translateY: controlsTranslateY }],
+                transform: [
+                  {
+                    translateY: mapImageUrl
+                      ? controlsTranslateY
+                      : stickyTranslateY,
+                  },
+                ],
               },
             ]}>
-            <View style={styles.controls} testID='course-sticky-controls'>
+            <View
+              style={styles.controls}
+              testID='course-sticky-controls'
+              onLayout={(event) =>
+                setControlsHeight(event.nativeEvent.layout.height)
+              }>
               <CourseMiniMapView
-                mapImageUrl={currentDayData?.mapImageUrl ?? null}
+                key={selectedDay}
+                mapImageUrl={mapImageUrl}
                 scale={mapScale}
+                stops={currentDayData?.stops}
+                onRefresh={refreshMap}
+                refreshing={isRefetching}
               />
               <View
                 style={styles.controlsDetails}
-                testID='course-controls-details'
-                onLayout={(event) =>
-                  setControlsDetailsHeight(event.nativeEvent.layout.height)
-                }>
+                testID='course-controls-details'>
                 <CourseDayTabs
                   days={course.itinerary?.days}
                   selectedDay={selectedDay}
@@ -718,8 +747,8 @@ export function CourseDetailScreen({
               styles.mapTopCorners,
               {
                 top: introHeight,
-                opacity: introHeight > 0 ? 1 : 0,
-                transform: [{ translateY: cornersTranslateY }],
+                opacity: mapImageUrl && introHeight > 0 ? 1 : 0,
+                transform: [{ translateY: stickyTranslateY }],
               },
             ]}>
             <Svg width={16} height={16} viewBox='0 0 16 16'>

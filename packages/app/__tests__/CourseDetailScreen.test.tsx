@@ -1,6 +1,6 @@
 /**
  * @file CourseDetailScreen.test.tsx
- * @description Verifies course timeline, currency display and restoration, booking, and sharing interactions.
+ * @description Verifies the course timeline, daily maps and recovery, currency, booking, and sharing.
  */
 import React from 'react';
 import { fireEvent, waitFor, act, within } from '@testing-library/react-native';
@@ -182,6 +182,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
   });
   beforeEach(async () => {
     jest.clearAllMocks();
+    jest.spyOn(commonApi, 'getCourseDetailApi').mockReset();
     await AsyncStorage.setItem('accessToken', 'mock-token');
   });
 
@@ -205,12 +206,13 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
       await fireEvent(screen.getByTestId('course-detail-header'), 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 120 } },
       });
-      await fireEvent(screen.getByTestId('course-controls-details'), 'layout', {
-        nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 110 } },
+      await fireEvent(screen.getByTestId('course-sticky-controls'), 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 314 } },
       });
       const height = (id: string) =>
         StyleSheet.flatten(screen.getByTestId(id).props.style).height as number;
       const reservedHeight = height('course-controls-spacer');
+      expect(reservedHeight).toBe(314);
       expect(eventSpy).toHaveBeenCalledWith(expect.anything(), {
         useNativeDriver: true,
       });
@@ -718,7 +720,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
     expect(apiSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('좌표 없이 첫날의 정적 지도 이미지를 표시한다', async () => {
+  it('좌표 없이 정적 지도를 표시하고 탭한 날짜의 방문지만 Google 지도에 전달한다', async () => {
     jest
       .spyOn(commonApi, 'getCourseDetailApi')
       .mockResolvedValue(mockCourseDetail);
@@ -735,9 +737,23 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
         uri: mockCourseDetail.itinerary.days[0].mapImageUrl,
       });
     });
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    try {
+      await fireEvent.press(getByTestId('course-map-image'));
+      const first = new URL(open.mock.calls[0][0]);
+      expect(first.searchParams.get('map_action')).toBe('shortlist');
+      expect(first.searchParams.get('place_ids')).toBe('place-1,place-2');
+      await fireEvent.press(getByTestId('day-tab-2'));
+      await fireEvent.press(getByTestId('course-map-image'));
+      const second = new URL(open.mock.calls[1][0]);
+      expect(second.searchParams.get('query_place_id')).toBe('place-3');
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      open.mockRestore();
+    }
   });
 
-  it('이전 날짜에 지도가 없어도 타임라인과 다음 날짜의 지도를 볼 수 있다', async () => {
+  it('지도 URL이 없으면 빈 카드 없이 첫날 경로를 열고 다음 날에는 정적 지도를 표시한다', async () => {
     const [first, second] = mockCourseDetail.itinerary.days;
     jest.spyOn(commonApi, 'getCourseDetailApi').mockResolvedValue({
       ...mockCourseDetail,
@@ -747,13 +763,208 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
       <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
     );
     await screen.findByText('함덕 해수욕장');
-    expect(screen.getByText('지도를 불러올 수 없습니다.')).toBeTruthy();
+    expect(screen.queryByText('지도를 불러올 수 없습니다.')).toBeNull();
+    expect(screen.queryByTestId('mini-map-card')).toBeNull();
     expect(screen.queryByTestId('course-map-image')).toBeNull();
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const link = { name: 'Google 지도에서 보기' };
+    await fireEvent.press(screen.getByRole('link', link));
+    const url = new URL(open.mock.calls[0][0]);
+    expect(url.searchParams.get('origin_place_id')).toBe('place-1');
+    expect(url.searchParams.get('destination_place_id')).toBe('place-2');
+    open.mockRestore();
     await fireEvent.press(screen.getByTestId('day-tab-2'));
+    expect(screen.queryByRole('link', link)).toBeNull();
     expect(screen.getByTestId('course-map-image')).toHaveProp('source', {
       uri: second.mapImageUrl,
     });
     expect(screen.getByText('비자림')).toBeTruthy();
+  });
+
+  it('지도가 없는 날짜에는 고정 컨트롤만큼만 공간을 확보하고 스크롤로 링크를 가리지 않는다', async () => {
+    const [first, second] = mockCourseDetail.itinerary.days;
+    jest.spyOn(commonApi, 'getCourseDetailApi').mockResolvedValue({
+      ...mockCourseDetail,
+      itinerary: { days: [{ ...first, mapImageUrl: null }, second] },
+    });
+    const animatedEvent = Animated.event;
+    const eventSpy = jest
+      .spyOn(Animated, 'event')
+      .mockImplementation((mapping, config) =>
+        animatedEvent(mapping, { ...config, useNativeDriver: false }),
+      );
+    try {
+      const screen = await render(
+        <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+      );
+      await screen.findByText('함덕 해수욕장');
+      await fireEvent(screen.getByTestId('course-detail-header'), 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 120 } },
+      });
+      await fireEvent(screen.getByTestId('course-sticky-controls'), 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 190 } },
+      });
+      await fireEvent.scroll(screen.getByTestId('course-detail-list'), {
+        nativeEvent: { contentOffset: { x: 0, y: 1800 } },
+      });
+      expect(screen.getByTestId('course-controls-spacer')).toHaveStyle({
+        height: 190,
+      });
+      const overlay = StyleSheet.flatten(
+        screen.getByTestId('course-controls-motion').props.style,
+      );
+      expect(overlay.top + overlay.transform[0].translateY).toBe(0);
+    } finally {
+      eventSpy.mockRestore();
+    }
+  });
+
+  async function renderCachedCourseWithoutFirstMap(
+    stops = mockCourseDetail.itinerary.days[0].stops,
+  ) {
+    const [first, second] = mockCourseDetail.itinerary.days;
+    const key = getCourseDetailQueryKey(mockCourseDetail.courseId);
+    let client!: QueryClient;
+    function CacheHarness() {
+      client = useQueryClient();
+      return null;
+    }
+    const screen = await render(<CacheHarness />);
+    client.setQueryDefaults(key, { gcTime: Infinity, staleTime: Infinity });
+    client.setQueryData(key, {
+      ...mockCourseDetail,
+      itinerary: {
+        days: [{ ...first, stops, mapImageUrl: null }, second],
+      },
+    });
+    await screen.rerender(
+      <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+    );
+    return screen;
+  }
+
+  it('공항만 있는 날은 일정만 표시하고 지도 복구를 위한 재조회를 생략한다', async () => {
+    const [first] = mockCourseDetail.itinerary.days;
+    const stop = first.stops[0];
+    const airport = {
+      ...stop,
+      place: { ...stop.place, placeName: '제주국제공항', category: 'AIRPORT' },
+    };
+    const api = jest.spyOn(commonApi, 'getCourseDetailApi');
+    const screen = await renderCachedCourseWithoutFirstMap([airport]);
+    expect(screen.getByText('제주국제공항')).toBeTruthy();
+    expect(screen.queryByTestId('mini-map-card')).toBeNull();
+    expect(
+      screen.queryByRole('link', { name: 'Google 지도에서 보기' }),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: '지도 새로고침' })).toBeNull();
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it('상세 재진입 때 캐시에 지도 URL이 누락된 경우 즉시 갱신한다', async () => {
+    const [first] = mockCourseDetail.itinerary.days;
+    const api = jest
+      .spyOn(commonApi, 'getCourseDetailApi')
+      .mockResolvedValue(mockCourseDetail);
+    const screen = await renderCachedCourseWithoutFirstMap();
+    expect(await screen.findByTestId('course-map-image')).toHaveProp('source', {
+      uri: first.mapImageUrl,
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it('비 HTTPS 주소를 열지 않고 선택한 날의 단일 장소를 검색하며 새로고침으로 지도를 복구한다', async () => {
+    const [first, second] = mockCourseDetail.itinerary.days;
+    const api = jest
+      .spyOn(commonApi, 'getCourseDetailApi')
+      .mockResolvedValueOnce({
+        ...mockCourseDetail,
+        itinerary: {
+          days: [first, { ...second, mapImageUrl: 'http://maps.test/day2' }],
+        },
+      })
+      .mockResolvedValue(mockCourseDetail);
+    const screen = await render(
+      <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+    );
+    await fireEvent.press(await screen.findByTestId('day-tab-2'));
+    expect(screen.queryByTestId('mini-map-card')).toBeNull();
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await fireEvent.press(
+      screen.getByRole('link', { name: 'Google 지도에서 보기' }),
+    );
+    const url = new URL(open.mock.calls[0][0]);
+    expect(url.searchParams.get('query')).toBe('비자림');
+    expect(url.searchParams.get('query_place_id')).toBe('place-3');
+    open.mockRestore();
+    await fireEvent.press(
+      screen.getByRole('button', { name: '지도 새로고침' }),
+    );
+    expect(await screen.findByTestId('course-map-image')).toHaveProp('source', {
+      uri: second.mapImageUrl,
+    });
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('비자림')).toBeTruthy();
+  });
+
+  it.each([
+    mockCourseDetail.itinerary.days[0].mapImageUrl,
+    'https://maps.test/day1?signature=renewed',
+  ])('이미지 오류 후 상세를 다시 조회해 %s 주소로 로드한다', async (uri) => {
+    const [first, second] = mockCourseDetail.itinerary.days;
+    const api = jest
+      .spyOn(commonApi, 'getCourseDetailApi')
+      .mockResolvedValueOnce(mockCourseDetail)
+      .mockResolvedValueOnce({
+        ...mockCourseDetail,
+        itinerary: { days: [{ ...first, mapImageUrl: uri }, second] },
+      });
+    const screen = await render(
+      <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+    );
+    await fireEvent(await screen.findByTestId('course-map-image'), 'error');
+    expect(
+      screen.getByRole('link', { name: 'Google 지도에서 보기' }),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByTestId('course-map-image')).toHaveProp('source', {
+      uri,
+    });
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('함덕 해수욕장')).toBeTruthy();
+  });
+
+  it('재조회 중 네트워크 오류가 발생해도 기존 일정과 지도 링크를 유지한다', async () => {
+    const api = jest
+      .spyOn(commonApi, 'getCourseDetailApi')
+      .mockResolvedValueOnce(mockCourseDetail)
+      .mockRejectedValueOnce(new Error('offline'));
+    const screen = await render(
+      <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+    );
+    await fireEvent(await screen.findByTestId('course-map-image'), 'error');
+    await fireEvent.press(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('함덕 해수욕장')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Google 지도에서 보기' }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('retry-button')).toBeNull();
+  });
+
+  it('재조회 결과 접근 권한이 사라졌다면 기존 일정과 지도를 숨긴다', async () => {
+    jest
+      .spyOn(commonApi, 'getCourseDetailApi')
+      .mockResolvedValueOnce(mockCourseDetail)
+      .mockRejectedValueOnce(new commonApi.ApiError(403, '권한 없음'));
+    const screen = await render(
+      <CourseDetailScreen courseId={mockCourseDetail.courseId} />,
+    );
+    await fireEvent(await screen.findByTestId('course-map-image'), 'error');
+    await fireEvent.press(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('권한 없음')).toBeTruthy();
+    expect(screen.queryByText('함덕 해수욕장')).toBeNull();
+    expect(screen.queryByTestId('course-map-image')).toBeNull();
   });
 
   it('총 예상 경비 카드와 원화(₩)/현지통화(exRateIcon) 토글 및 하단 공유 버튼이 정상 작동해야 한다 (UI v3 & API-COURSE-2)', async () => {

@@ -38,7 +38,7 @@ class AppDelegate: ExpoAppDelegate {
       in: window,
       launchOptions: launchOptions)
 #endif
-    GMSServices.provideAPIKey("test-key")
+    application.registerForRemoteNotifications()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -94,13 +94,13 @@ test('prebuild registers the shipped Expo scene delegate for a single-window app
   assert.doesNotMatch(source, /UIWindow\(frame:|factory\.startReactNative\(/);
 });
 
-test('scene adoption preserves Firebase, Maps, retained factory and login/deep-link hooks', async () => {
+test('scene adoption preserves Firebase, push registration, retained factory and login/deep-link hooks', async () => {
   const { source } = await migrate();
   for (const setup of [
     'reactNativeDelegate = delegate',
     'reactNativeFactory = factory',
     'FirebaseApp.configure()',
-    'GMSServices.provideAPIKey("test-key")',
+    'application.registerForRemoteNotifications()',
     'return super.application(application, didFinishLaunchingWithOptions: launchOptions)',
   ]) {
     assert.ok(
