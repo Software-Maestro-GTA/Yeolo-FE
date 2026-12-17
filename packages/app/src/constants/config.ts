@@ -96,6 +96,8 @@ export const APP_CONFIG = {
   },
   /** Default staleTime for TanStack Query (5 minutes) */
   QUERY_STALE_TIME: 5 * 60 * 1000,
+  /** Public country and city lists only. Search and private data keep their own policies. */
+  LOCATION_LIST_CACHE_TIME: 24 * 60 * 60 * 1000,
   LOCATION_KEYWORD_MAX_LENGTH: 100,
   /** Delays after the first failed GET. Waiting offline consumes no retries. */
   SSE_RETRY_DELAYS_MS: [1000, 2000],

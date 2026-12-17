@@ -161,6 +161,33 @@ describe('CourseCreateScreen (UI v3 & API-LOC-1~3 / API-COURSE-1)', () => {
     jest.restoreAllMocks();
   });
 
+  it('진입할 때 국가만 미리 조회하고 열기와 재진입 시 같은 요청을 이어 쓴다', async () => {
+    let finish!: (value: commonApi.CountryListResponse) => void;
+    jest.mocked(commonApi.fetchCountriesApi).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const ui = await render(<CourseCreateScreen />);
+    expect(commonApi.fetchCountriesApi).toHaveBeenCalledTimes(1);
+    expect(commonApi.fetchCitiesApi).not.toHaveBeenCalled();
+    await fireEvent.press(ui.getByTestId('open-destination-sheet'));
+    expect(ui.getByTestId('destination-city-도쿄')).toBeTruthy();
+    await act(async () =>
+      finish({
+        status: 200,
+        message: 'ok',
+        data: { countries: [{ countryName: '일본' }] },
+      }),
+    );
+    await ui.findByTestId('destination-country-일본');
+    await fireEvent.press(ui.getByTestId('destination-sheet-backdrop'));
+    await fireEvent.press(ui.getByTestId('open-destination-sheet'));
+    expect(ui.getByTestId('destination-country-일본')).toBeTruthy();
+    expect(commonApi.fetchCountriesApi).toHaveBeenCalledTimes(1);
+    expect(commonApi.fetchCitiesApi).not.toHaveBeenCalled();
+  });
+
   const nextMonthDates = () => {
     const date = new Date();
     date.setDate(1);

@@ -3,19 +3,18 @@
  * @description Custom hook for managing travel course creation form inputs, location search/selection (API-LOC-1~3), numeric budget and validated travel dates (API-COURSE-1).
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { skipToken, useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CourseCreateRequest, CountryItem, CityItem } from '@yeolo/common';
 import {
   ApiError,
   DATE_REGEX,
   formatYYYYMMDD,
   calculateTotalDays,
-  fetchCountriesApi,
-  fetchCitiesApi,
   searchLocationsApi,
 } from '@yeolo/common';
 import { APP_CONFIG } from '../constants';
 import { COURSE_POPULAR_DESTINATIONS } from '../constants/courseUiStrings';
+import { citiesQuery, countriesQuery } from './queries/locationQueries';
 
 export interface CountrySuggestionItem {
   countryId?: string;
@@ -91,6 +90,11 @@ export function useCourseCreateForm(
     APP_CONFIG.DEFAULT_COURSE_BUDGET,
   );
   const apiUrl = process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    void queryClient.prefetchQuery(countriesQuery(apiUrl));
+  }, [apiUrl, queryClient]);
 
   const setBudget = useCallback((val: number) => {
     const clamped = Math.min(Math.max(Math.round(val), 500000), 10000000);
@@ -99,14 +103,14 @@ export function useCourseCreateForm(
 
   const loadCountries = useCallback(async () => {
     try {
-      const res = await fetchCountriesApi(apiUrl);
+      const res = await queryClient.fetchQuery(countriesQuery(apiUrl));
       if (res?.data?.countries) {
         setAvailableCountries(res.data.countries);
       }
     } catch {
       // Ignore errors in background country list fetch
     }
-  }, [apiUrl]);
+  }, [apiUrl, queryClient]);
 
   const loadCitiesForCountry = useCallback(
     async (countryName: string) => {
@@ -115,7 +119,9 @@ export function useCourseCreateForm(
         return;
       }
       try {
-        const res = await fetchCitiesApi(apiUrl, countryName.trim());
+        const res = await queryClient.fetchQuery(
+          citiesQuery(apiUrl, countryName.trim()),
+        );
         if (res?.data?.cities) {
           setAvailableCities(res.data.cities);
         }
@@ -123,7 +129,7 @@ export function useCourseCreateForm(
         setAvailableCities([]);
       }
     },
-    [apiUrl],
+    [apiUrl, queryClient],
   );
 
   const setDestinationCountry = (text: string) => {
@@ -239,12 +245,8 @@ export function useCourseCreateForm(
   // 저장된 즐겨찾기와 취향 추천은 현재 목록에 없을 수 있다. 서버에서 직접 고른 쌍은 재조회하지 않는다.
   const savedCountry = selection?.needsCheck ? selection.country : null;
   const savedCities = useQuery({
-    queryKey: ['destination-cities', apiUrl, savedCountry],
-    queryFn: savedCountry
-      ? () => fetchCitiesApi(apiUrl, savedCountry)
-      : skipToken,
-    staleTime: APP_CONFIG.QUERY_STALE_TIME,
-    retry: false,
+    ...citiesQuery(apiUrl, savedCountry ?? ''),
+    enabled: !!savedCountry,
   });
   const cities = savedCities.data?.data.cities;
   const unknownCountry =

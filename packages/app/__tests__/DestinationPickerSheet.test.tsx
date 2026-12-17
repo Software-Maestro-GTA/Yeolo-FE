@@ -32,11 +32,16 @@ const props = { onClose: jest.fn(), onSelect: jest.fn() };
 const measurePattern = /^destination-country-measure-/;
 const hidden = { includeHiddenElements: true };
 const countryList = () => screen.getByTestId('destination-countries');
-const columnLayout = (width: number) => ({
-  nativeEvent: { layout: { x: 0, y: 0, width, height: 290 } },
-});
-
-describe('DestinationPickerSheet measured initial position', () => {
+const layoutRow = async (country: string, height: number) => {
+  await fireEvent(
+    screen.getByTestId('destination-country-' + country),
+    'layout',
+    {
+      nativeEvent: { layout: { x: 0, y: 0, width: 150, height } },
+    },
+  );
+};
+describe('DestinationPickerSheet virtualized countries', () => {
   let scrollToIndex: jest.SpyInstance;
   let scrollToOffset: jest.SpyInstance;
 
@@ -66,30 +71,14 @@ describe('DestinationPickerSheet measured initial position', () => {
     jest.restoreAllMocks();
   });
 
-  it('모든 실제 행 높이가 준비되기 전에는 목록을 노출하지 않고 선택 국가부터 시작한다', async () => {
-    await render(
-      <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
-    );
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
-    await fireEvent(
-      screen.getByTestId('destination-country-pane'),
-      'layout',
-      columnLayout(150),
-    );
-    const firstRow = await screen.findByTestId(
-      'destination-country-measure-popular',
-      hidden,
-    );
-    expect(screen.queryAllByTestId(measurePattern)).toHaveLength(0);
-    await fireEvent(firstRow, 'layout', {
-      nativeEvent: { layout: { x: 0, y: 0, width: 150, height: 58 } },
-    });
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
-    await layoutDestinationCountries({
-      heights: { 대한민국: 84, 일본: 64, 포르투갈: 72 },
-    });
+  it('숨은 사전 측정 없이 첫 화면을 표시하고 보이는 행의 줄바꿈을 다음 위치에 반영한다', async () => {
+    await render(<DestinationPickerSheet {...props} visible />);
+    await screen.findByTestId('destination-country-대한민국');
+    expect(screen.queryAllByTestId(measurePattern, hidden)).toHaveLength(0);
+    await layoutRow('대한민국', 84);
+    await layoutRow('일본', 64);
+    await layoutRow('포르투갈', 72);
     const list = countryList();
-    expect(list.props.initialScrollIndex).toBe(5);
     expect(list.props.getItemLayout(list.props.data, 0)).toEqual({
       index: 0,
       length: 58,
@@ -109,7 +98,7 @@ describe('DestinationPickerSheet measured initial position', () => {
     expect(scrollToOffset).not.toHaveBeenCalled();
   });
 
-  it('닫으면 목록을 제거하고 재개방하면 측정 캐시로 확정 국가를 바로 표시한다', async () => {
+  it('닫으면 목록을 제거하고 재개방하면 확정 국가를 바로 표시한다', async () => {
     const ui = await render(
       <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
     );
@@ -141,28 +130,18 @@ describe('DestinationPickerSheet measured initial position', () => {
     expect(scrollToOffset).not.toHaveBeenCalled();
   });
 
-  it('국가 조회가 늦으면 데이터와 실측이 모두 준비된 뒤 목록을 처음 표시한다', async () => {
+  it('국가 조회가 늦어도 인기 여행지를 바로 고를 수 있고 실측을 기다리지 않는다', async () => {
     let resolveCountries!: (value: typeof countriesResponse) => void;
     jest.mocked(commonApi.fetchCountriesApi).mockReturnValue(
       new Promise((resolve) => {
         resolveCountries = resolve;
       }),
     );
-    await render(
-      <DestinationPickerSheet {...props} visible initialCountry='프랑스' />,
-    );
-    await fireEvent(
-      screen.getByTestId('destination-country-pane'),
-      'layout',
-      columnLayout(150),
-    );
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
-    expect(screen.queryAllByTestId(measurePattern, hidden)).toHaveLength(0);
+    await render(<DestinationPickerSheet {...props} visible />);
+    expect(screen.getByTestId('destination-city-도쿄')).toBeTruthy();
     await act(async () => resolveCountries(countriesResponse));
-    await screen.findByTestId('destination-country-measure-프랑스', hidden);
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
-    await layoutDestinationCountries();
-    expect(countryList().props.initialScrollIndex).toBe(6);
+    await screen.findByTestId('destination-country-프랑스');
+    expect(screen.queryAllByTestId(measurePattern, hidden)).toHaveLength(0);
     expect(scrollToIndex).not.toHaveBeenCalled();
   });
 
@@ -184,6 +163,9 @@ describe('DestinationPickerSheet measured initial position', () => {
     );
     await layoutDestinationCountries();
     expect(countryList().props.initialScrollIndex).toBe(31);
+    expect(screen.getByTestId('destination-country-프랑스')).toBeTruthy();
+    expect(screen.queryByTestId('destination-country-대한민국')).toBeNull();
+    expect(screen.queryAllByTestId(measurePattern, hidden)).toHaveLength(0);
     expect(
       countryList().props.getItemLayout(countryList().props.data, 31),
     ).toEqual({ index: 31, length: 58, offset: 1798 });
@@ -264,54 +246,42 @@ describe('DestinationPickerSheet measured initial position', () => {
     expect(screen.getByTestId('destination-search').props.value).toBe('');
   });
 
-  it('열 너비가 바뀌면 이전 측정값을 버리고 새 줄바꿈 높이로 시작한다', async () => {
-    await render(
-      <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
-    );
-    await layoutDestinationCountries();
-    await fireEvent(
-      screen.getByTestId('destination-country-pane'),
-      'layout',
-      columnLayout(100),
-    );
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
-    await layoutDestinationCountries({
-      width: 100,
-      heights: { 대한민국: 96, 포르투갈: 84 },
-    });
-    const list = countryList();
-    expect(list.props.initialScrollIndex).toBe(5);
-    expect(list.props.getItemLayout(list.props.data, 5)).toEqual({
-      index: 5,
-      length: 84,
-      offset: 328,
-    });
-  });
+  it.each([{ width: 240 }, { fontScale: 1.6 }])(
+    '너비나 글자 크기 변경 시 이전 줄바꿈과 지연 이벤트가 새 목록을 덮어쓰지 않는다 %j',
+    async (change) => {
+      const previousWindow = Dimensions.get('window');
+      await render(
+        <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
+      );
+      const row = await screen.findByTestId('destination-country-포르투갈');
+      const oldLayout = row.props.onLayout;
+      await layoutRow('포르투갈', 90);
+      try {
+        await act(async () =>
+          Dimensions.set({ window: { ...previousWindow, ...change } }),
+        );
+        expect(screen.queryAllByTestId(measurePattern, hidden)).toHaveLength(0);
+        expect(screen.getByTestId('destination-country-포르투갈')).toHaveProp(
+          'accessibilityState',
+          { selected: true },
+        );
+        await layoutRow('포르투갈', 84);
+        await act(() => oldLayout({ nativeEvent: { layout: { height: 95 } } }));
+        const list = countryList();
+        expect(list.props.initialScrollIndex).toBe(5);
+        expect(list.props.getItemLayout(list.props.data, 5)).toEqual({
+          index: 5,
+          length: 84,
+          offset: 290,
+        });
+      } finally {
+        await act(async () => Dimensions.set({ window: previousWindow }));
+      }
+    },
+  );
 
-  it('접근성 글자 배율이 바뀌면 높이를 다시 측정한다', async () => {
-    const previousWindow = Dimensions.get('window');
-    await render(
-      <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
-    );
-    await layoutDestinationCountries();
-    try {
-      await act(async () => {
-        Dimensions.set({ window: { ...previousWindow, fontScale: 1.6 } });
-      });
-      expect(screen.queryByTestId('destination-countries')).toBeNull();
-      await layoutDestinationCountries({ heights: { 대한민국: 90 } });
-      const list = countryList();
-      expect(list.props.getItemLayout(list.props.data, 5)).toEqual({
-        index: 5,
-        length: 58,
-        offset: 322,
-      });
-    } finally {
-      await act(async () => Dimensions.set({ window: previousWindow }));
-    }
-  });
-
-  it('서버 국가 목록이 바뀌면 새 이름순 목록의 높이와 인덱스를 계산한다', async () => {
+  it('하루가 지나 서버 국가 목록이 바뀌면 새 이름순 목록의 인덱스를 계산한다', async () => {
+    jest.useFakeTimers();
     const ui = await render(
       <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
     );
@@ -323,6 +293,7 @@ describe('DestinationPickerSheet measured initial position', () => {
         initialCountry='포르투갈'
       />,
     );
+    jest.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
     jest.mocked(commonApi.fetchCountriesApi).mockResolvedValue({
       ...countriesResponse,
       data: {
@@ -335,8 +306,11 @@ describe('DestinationPickerSheet measured initial position', () => {
     await ui.rerender(
       <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
     );
-    await screen.findByTestId('destination-country-measure-캐나다', hidden);
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
+    await waitFor(() =>
+      expect(countryList().props.data).toContainEqual({
+        countryName: '캐나다',
+      }),
+    );
     await layoutDestinationCountries();
     const list = countryList();
     expect(list.props.initialScrollIndex).toBe(6);
@@ -347,37 +321,52 @@ describe('DestinationPickerSheet measured initial position', () => {
     });
   });
 
-  it('너비 변경 전의 늦은 측정 이벤트가 새 목록의 높이를 덮어쓰지 않는다', async () => {
-    await render(
-      <DestinationPickerSheet {...props} visible initialCountry='포르투갈' />,
+  it('23시간 동안 도시별 캐시를 유지하고 만료 후 갱신 중이거나 실패해도 기존 도시를 표시한다', async () => {
+    jest.useFakeTimers();
+    const fetchCities = jest.mocked(commonApi.fetchCitiesApi);
+    fetchCities.mockImplementation(async (_, name) => ({
+      status: 200,
+      message: 'ok',
+      data: { cities: [{ cityName: name === '일본' ? '도쿄' : '방콕' }] },
+    }));
+    const ui = await render(<DestinationPickerSheet {...props} visible />);
+    await fireEvent.press(
+      await screen.findByTestId('destination-country-일본'),
     );
-    await fireEvent(
-      screen.getByTestId('destination-country-pane'),
-      'layout',
-      columnLayout(150),
+    await screen.findByTestId('destination-city-도쿄');
+    await fireEvent.press(await revealDestinationCountry('태국'));
+    await screen.findByTestId('destination-city-방콕');
+    await ui.rerender(<DestinationPickerSheet {...props} visible={false} />);
+    await act(async () => jest.advanceTimersByTimeAsync(23 * 60 * 60 * 1000));
+    await ui.rerender(
+      <DestinationPickerSheet {...props} visible initialCountry='일본' />,
     );
-    const oldRows = await screen.findAllByTestId(measurePattern, hidden);
-    const oldLayouts = oldRows.map((row) => row.props.onLayout);
-    await fireEvent(
-      screen.getByTestId('destination-country-pane'),
-      'layout',
-      columnLayout(100),
+    expect(screen.getByTestId('destination-city-도쿄')).toBeTruthy();
+    expect(fetchCities).toHaveBeenCalledTimes(2);
+    expect(commonApi.fetchCountriesApi).toHaveBeenCalledTimes(1);
+    await ui.rerender(
+      <DestinationPickerSheet
+        {...props}
+        visible={false}
+        initialCountry='일본'
+      />,
     );
-    await act(async () => {
-      oldLayouts.forEach((onLayout) =>
-        onLayout({
-          nativeEvent: { layout: { x: 0, y: 0, width: 150, height: 58 } },
+    let fail!: (error: Error) => void;
+    fetchCities.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
         }),
-      );
-    });
-    expect(screen.queryByTestId('destination-countries')).toBeNull();
-    await layoutDestinationCountries({ width: 100, heights: { 대한민국: 96 } });
-    const list = countryList();
-    expect(list.props.getItemLayout(list.props.data, 5)).toEqual({
-      index: 5,
-      length: 58,
-      offset: 328,
-    });
+    );
+    jest.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+    await ui.rerender(
+      <DestinationPickerSheet {...props} visible initialCountry='일본' />,
+    );
+    expect(fetchCities).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('destination-city-도쿄')).toBeTruthy();
+    await act(async () => fail(new Error('offline')));
+    await screen.findByText('다시 시도');
+    expect(screen.getByTestId('destination-city-도쿄')).toBeTruthy();
   });
 
   it('국가 조회가 실패하고 도시 조회만 성공해도 국가 목록에서 재시도할 수 있다', async () => {
@@ -402,7 +391,7 @@ describe('DestinationPickerSheet measured initial position', () => {
     await waitFor(() =>
       expect(commonApi.fetchCountriesApi).toHaveBeenCalledTimes(2),
     );
-    await screen.findByTestId('destination-country-measure-프랑스', hidden);
+    await screen.findByTestId('destination-country-프랑스');
     await layoutDestinationCountries();
     expect(countryList().props.initialScrollIndex).toBe(6);
     expect(screen.getByTestId('destination-country-프랑스')).toHaveProp(

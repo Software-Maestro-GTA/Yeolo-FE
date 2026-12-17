@@ -6,7 +6,7 @@ import CloseSvg from '../../../assets/images/figma-course/close.svg';
 import SearchSvg from '../../../assets/images/figma-course/search.svg';
 import { useSheetEntrance } from '../../hooks/useSheetEntrance';
 import { Text, TextInput } from '../common/Typography';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   ActivityIndicator,
@@ -24,11 +24,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import {
-  fetchCitiesApi,
-  fetchCountriesApi,
-  searchLocationsApi,
-} from '@yeolo/common';
+import { getAcceptLanguage, searchLocationsApi } from '@yeolo/common';
 import { FigmaAsset } from '../common/FigmaAsset';
 import { APP_CONFIG } from '../../constants';
 import {
@@ -36,6 +32,10 @@ import {
   COURSE_POPULAR_DESTINATIONS,
 } from '../../constants/courseUiStrings';
 import { palette, hexToRgba } from '../../theme/colors';
+import {
+  citiesQuery,
+  countriesQuery,
+} from '../../hooks/queries/locationQueries';
 import { useDestinationFavorites } from '../../hooks/useDestinationFavorites';
 
 const FAVORITES_CATEGORY = '__favorites__';
@@ -50,59 +50,91 @@ interface DestinationPickerSheetProps {
   initialCountry?: string;
 }
 
-interface CountryLayout {
-  index: number;
-  length: number;
-  offset: number;
-}
+const COUNTRY_MIN_HEIGHT = 58;
 
 interface CountryRow {
   countryName: string;
   label?: string;
 }
 
-/** Measures the same wrapping and font sizes as visible rows once per list/width/text-scale combination. */
-function CountryMeasurements({
-  countries,
-  onReady,
-}: {
-  countries: CountryRow[];
-  onReady: (layouts: CountryLayout[]) => void;
-}) {
-  const heights = useRef(new Map<number, number>());
-  const completed = useRef(false);
+function Retry({ onPress }: { onPress: () => void }) {
   return (
-    <View
-      style={styles.countryMeasurements}
-      pointerEvents='none'
-      accessibilityElementsHidden
-      importantForAccessibility='no-hide-descendants'>
-      {countries.map((item, index) => (
-        <View
-          key={item.countryName || 'popular'}
-          testID={`destination-country-measure-${item.countryName || 'popular'}`}
-          style={styles.countryRow}
-          onLayout={({ nativeEvent }) => {
-            if (completed.current || nativeEvent.layout.height <= 0) return;
-            heights.current.set(index, nativeEvent.layout.height);
-            if (heights.current.size !== countries.length) return;
-            completed.current = true;
-            let offset = 0;
-            onReady(
-              countries.map((_, rowIndex) => {
-                const length = heights.current.get(rowIndex)!;
-                const layout = { index: rowIndex, length, offset };
-                offset += length;
-                return layout;
-              }),
-            );
-          }}>
-          <Text style={styles.itemText}>{item.label ?? item.countryName}</Text>
-        </View>
-      ))}
+    <View style={styles.feedback}>
+      <Text style={styles.feedbackText}>{COURSE_UI.DESTINATION_ERROR}</Text>
+      <Pressable
+        accessibilityRole='button'
+        onPress={onPress}
+        style={styles.retry}>
+        <Text style={styles.itemText}>{COURSE_UI.RETRY}</Text>
+      </Pressable>
     </View>
   );
 }
+
+// 새 목록·화면 너비·글자 배율마다 새로 마운트해 이전 레이아웃 이벤트를 격리합니다.
+const CountryList = memo(function CountryList({
+  rows,
+  country,
+  select,
+}: {
+  rows: CountryRow[];
+  country: string;
+  select: (country: string) => void;
+}) {
+  const { bottom } = useSafeAreaInsets();
+  const insetStyle = StyleSheet.create({
+    listContent: { paddingBottom: bottom + 16 },
+  });
+  // 보지 않은 행은 최소 높이로 가상화하고 줄바꿈으로 늘어난 실제 행만 보정합니다.
+  const extraHeights = useRef(new Map<number, number>());
+  const [initialIndex] = useState(() =>
+    Math.max(
+      0,
+      rows.findIndex((row) => row.countryName === country),
+    ),
+  );
+  return (
+    <FlatList
+      testID='destination-countries'
+      contentContainerStyle={insetStyle.listContent}
+      scrollIndicatorInsets={{ bottom }}
+      data={rows}
+      extraData={country}
+      initialScrollIndex={initialIndex}
+      getItemLayout={(_, index) => {
+        let offset = index * COUNTRY_MIN_HEIGHT;
+        for (const [row, extra] of extraHeights.current) {
+          if (row < index) offset += extra;
+        }
+        return {
+          index,
+          length: COUNTRY_MIN_HEIGHT + (extraHeights.current.get(index) ?? 0),
+          offset,
+        };
+      }}
+      keyExtractor={(item) => item.countryName || 'popular'}
+      keyboardShouldPersistTaps='handled'
+      renderItem={({ item, index }) => (
+        <Pressable
+          testID={`destination-country-${item.countryName || 'popular'}`}
+          style={[
+            styles.countryRow,
+            country === item.countryName && styles.selectedCountry,
+          ]}
+          onLayout={({ nativeEvent }) => {
+            const extra = nativeEvent.layout.height - COUNTRY_MIN_HEIGHT;
+            if (extra > 0) extraHeights.current.set(index, extra);
+            else extraHeights.current.delete(index);
+          }}
+          accessibilityRole='button'
+          accessibilityState={{ selected: country === item.countryName }}
+          onPress={() => select(item.countryName)}>
+          <Text style={styles.itemText}>{item.label ?? item.countryName}</Text>
+        </Pressable>
+      )}
+    />
+  );
+});
 
 /** Selects a curated or API-returned destination; stale searches never replace a newer query. */
 export function DestinationPickerSheet({
@@ -113,20 +145,18 @@ export function DestinationPickerSheet({
   initialCountry = '',
 }: DestinationPickerSheetProps) {
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const [sessionReady, setSessionReady] = useState(visible);
   const entranceStyle = useSheetEntrance(visible && sessionReady);
   const [country, setCountry] = useState(initialCountry);
   const [keyword, setKeyword] = useState('');
   const [submittedKeyword, setSubmittedKeyword] = useState('');
   const favorites = useDestinationFavorites(visible);
-  const favoriteKeys = new Set(favorites.favorites.map(destinationKey));
+  const favoriteKeys = useMemo(
+    () => new Set(favorites.favorites.map(destinationKey)),
+    [favorites.favorites],
+  );
   const isFavoritesCategory = country === FAVORITES_CATEGORY;
-  const [countryColumnWidth, setCountryColumnWidth] = useState(0);
-  const [countryMeasurements, setCountryMeasurements] = useState<{
-    key: string;
-    layouts: CountryLayout[];
-  } | null>(null);
   const cityListRef = useRef<FlatList<{ country: string; city: string }>>(null);
   const apiUrl = process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
   useEffect(() => {
@@ -137,20 +167,27 @@ export function DestinationPickerSheet({
   }, [visible, initialCountry]);
   const isSearching = Boolean(keyword.trim());
   const countries = useQuery({
-    queryKey: ['destination-countries', apiUrl],
-    queryFn: () => fetchCountriesApi(apiUrl),
+    ...countriesQuery(apiUrl),
     enabled: visible,
-    retry: false,
+    subscribed: visible,
   });
   const cities = useQuery({
-    queryKey: ['destination-cities', apiUrl, country],
-    queryFn: () => fetchCitiesApi(apiUrl, country),
+    ...citiesQuery(apiUrl, country),
+    subscribed: visible,
     enabled:
-      visible && Boolean(country) && !isFavoritesCategory && !isSearching,
-    retry: false,
+      visible &&
+      sessionReady &&
+      Boolean(country) &&
+      !isFavoritesCategory &&
+      !isSearching,
   });
   const search = useQuery({
-    queryKey: ['destination-search', apiUrl, submittedKeyword],
+    queryKey: [
+      'destination-search',
+      apiUrl,
+      submittedKeyword,
+      getAcceptLanguage(),
+    ],
     queryFn: ({ signal }) =>
       searchLocationsApi(apiUrl, submittedKeyword, signal),
     enabled: visible && Boolean(submittedKeyword),
@@ -168,13 +205,17 @@ export function DestinationPickerSheet({
     }
   };
   const showingFavorites = isFavoritesCategory && !isSearching;
-  const currentQuery = isSearching ? search : country ? cities : countries;
+  const currentQuery = isSearching
+    ? search
+    : country && !showingFavorites
+      ? cities
+      : null;
   const isLoading = showingFavorites
     ? favorites.isLoading
-    : currentQuery.isFetching;
+    : currentQuery?.isLoading;
   const hasError = showingFavorites
     ? favorites.error === 'load'
-    : currentQuery.isError;
+    : currentQuery?.isError && !currentQuery.data;
   const countryRows = useMemo<CountryRow[]>(
     () => [
       { countryName: '', label: COURSE_UI.POPULAR },
@@ -185,43 +226,32 @@ export function DestinationPickerSheet({
     ],
     [countries.data?.data.countries],
   );
-  const measurementKey = JSON.stringify([
-    countryColumnWidth,
-    fontScale,
-    countryRows.map((item) => item.countryName),
-  ]);
-  const latestMeasurementKey = useRef(measurementKey);
-  useLayoutEffect(() => {
-    latestMeasurementKey.current = measurementKey;
-  }, [measurementKey]);
-  const countryLayouts =
-    countryMeasurements?.key === measurementKey
-      ? countryMeasurements.layouts
-      : undefined;
-  const selectedCountryIndex = Math.max(
-    0,
-    countryRows.findIndex((item) => item.countryName === country),
-  );
-  const destinations = (
-    isSearching
-      ? (search.data?.data.results ?? []).flatMap((group) =>
-          group.cities.map((city) => ({
-            country: group.countryName,
-            city: city.cityName,
-          })),
-        )
-      : showingFavorites
-        ? [...favorites.favorites]
-        : country
-          ? (cities.data?.data.cities ?? []).map((city) => ({
-              country,
+  // 응답 시각만 달라지는 백그라운드 갱신은 사용자가 탐색 중인 위치를 유지합니다.
+  const countryKey = useMemo(() => JSON.stringify(countryRows), [countryRows]);
+  const favoriteCities = showingFavorites ? favorites.favorites : null;
+  const destinations = useMemo(
+    () =>
+      (isSearching
+        ? (search.data?.data.results ?? []).flatMap((group) =>
+            group.cities.map((city) => ({
+              country: group.countryName,
               city: city.cityName,
-            }))
-          : [...COURSE_POPULAR_DESTINATIONS]
-  ).sort(
-    (a, b) =>
-      a.city.localeCompare(b.city, 'ko') ||
-      a.country.localeCompare(b.country, 'ko'),
+            })),
+          )
+        : favoriteCities
+          ? [...favoriteCities]
+          : country
+            ? (cities.data?.data.cities ?? []).map((city) => ({
+                country,
+                city: city.cityName,
+              }))
+            : [...COURSE_POPULAR_DESTINATIONS]
+      ).sort(
+        (a, b) =>
+          a.city.localeCompare(b.city, 'ko') ||
+          a.country.localeCompare(b.country, 'ko'),
+      ),
+    [isSearching, search.data, favoriteCities, country, cities.data],
   );
   const insetStyle = StyleSheet.create({
     listContent: { paddingBottom: insets.bottom + 16 },
@@ -346,85 +376,31 @@ export function DestinationPickerSheet({
               {!isSearching && (
                 <View
                   testID='destination-country-pane'
-                  style={styles.countryPane}
-                  onLayout={({ nativeEvent }) =>
-                    setCountryColumnWidth(nativeEvent.layout.width)
-                  }>
-                  {visible && sessionReady && countryLayouts ? (
-                    <FlatList
-                      testID='destination-countries'
-                      contentContainerStyle={insetStyle.listContent}
-                      scrollIndicatorInsets={{ bottom: insets.bottom }}
-                      data={countryRows}
-                      initialScrollIndex={selectedCountryIndex}
-                      getItemLayout={(_, index) => countryLayouts[index]}
-                      keyExtractor={(item) => item.countryName || 'popular'}
-                      keyboardShouldPersistTaps='handled'
-                      ListFooterComponent={
-                        countries.isError && country ? (
-                          <View style={styles.feedback}>
-                            <Text style={styles.feedbackText}>
-                              {COURSE_UI.DESTINATION_ERROR}
-                            </Text>
-                            <Pressable
-                              accessibilityRole='button'
-                              onPress={() => countries.refetch()}
-                              style={styles.retry}>
-                              <Text style={styles.itemText}>
-                                {COURSE_UI.RETRY}
-                              </Text>
-                            </Pressable>
-                          </View>
-                        ) : null
-                      }
-                      renderItem={({ item }) => (
-                        <Pressable
-                          testID={`destination-country-${item.countryName || 'popular'}`}
-                          style={[
-                            styles.countryRow,
-                            country === item.countryName &&
-                              styles.selectedCountry,
-                          ]}
-                          accessibilityRole='button'
-                          accessibilityState={{
-                            selected: country === item.countryName,
-                          }}
-                          onPress={() => setCountry(item.countryName)}>
-                          <Text style={styles.itemText}>
-                            {item.label ?? item.countryName}
-                          </Text>
-                        </Pressable>
-                      )}
+                  style={styles.countryPane}>
+                  {countries.isError && (
+                    <Retry onPress={() => countries.refetch()} />
+                  )}
+                  {visible &&
+                  sessionReady &&
+                  (countries.data || countries.isError) ? (
+                    <CountryList
+                      key={`${width}:${fontScale}:${countryKey}`}
+                      rows={countryRows}
+                      country={country}
+                      select={setCountry}
                     />
                   ) : (
-                    <>
-                      <ActivityIndicator
-                        style={styles.feedback}
-                        color={palette.primary}
-                      />
-                      {visible &&
-                        (countries.data || countries.isError) &&
-                        countryColumnWidth > 0 && (
-                          <CountryMeasurements
-                            key={measurementKey}
-                            countries={countryRows}
-                            onReady={(layouts) => {
-                              if (
-                                latestMeasurementKey.current === measurementKey
-                              ) {
-                                setCountryMeasurements({
-                                  key: measurementKey,
-                                  layouts,
-                                });
-                              }
-                            }}
-                          />
-                        )}
-                    </>
+                    <ActivityIndicator
+                      style={styles.feedback}
+                      color={palette.primary}
+                    />
                   )}
                 </View>
               )}
               <View style={styles.cityPane}>
+                {currentQuery?.isRefetchError && (
+                  <Retry onPress={() => currentQuery.refetch()} />
+                )}
                 {isSearching && !submittedKeyword ? (
                   <Text style={styles.feedbackText}>
                     {COURSE_UI.DESTINATION_SEARCH_HINT}
@@ -446,7 +422,7 @@ export function DestinationPickerSheet({
                       onPress={() =>
                         showingFavorites
                           ? favorites.reload()
-                          : currentQuery.refetch()
+                          : currentQuery?.refetch()
                       }
                       style={styles.retry}>
                       <Text style={styles.itemText}>{COURSE_UI.RETRY}</Text>
@@ -597,15 +573,8 @@ const styles = StyleSheet.create({
     borderTopColor: palette.gray200,
   },
   countryPane: { width: '41.5%', overflow: 'hidden' },
-  countryMeasurements: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    opacity: 0,
-  },
   countryRow: {
-    minHeight: 58,
+    minHeight: COUNTRY_MIN_HEIGHT,
     justifyContent: 'center',
     paddingHorizontal: 24,
   },

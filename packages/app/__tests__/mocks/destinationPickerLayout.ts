@@ -1,46 +1,11 @@
 /**
  * @file destinationPickerLayout.ts
- * @description Supplies native country-column and row measurements that the Jest renderer does not calculate.
+ * @description Waits for the virtualized country list and drives viewport changes in the Jest renderer.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen } from '@testing-library/react-native';
 
-/** Completes one native measurement pass, or reuses the already mounted cached list. */
-export async function layoutDestinationCountries({
-  width = 150,
-  heights = {},
-}: {
-  width?: number;
-  heights?: Record<string, number>;
-} = {}) {
-  await fireEvent(
-    await screen.findByTestId('destination-country-pane'),
-    'layout',
-    { nativeEvent: { layout: { x: 0, y: 0, width, height: 290 } } },
-  );
-  await waitFor(() => {
-    const measuredRows = screen.queryAllByTestId(
-      /^destination-country-measure-/,
-      { includeHiddenElements: true },
-    );
-    expect(
-      Boolean(screen.queryByTestId('destination-countries')) ||
-        measuredRows.length > 0,
-    ).toBe(true);
-  });
-  const rows = screen.queryAllByTestId(/^destination-country-measure-/, {
-    includeHiddenElements: true,
-  });
-  for (const row of rows) {
-    const country = row.props.testID.replace(
-      'destination-country-measure-',
-      '',
-    );
-    await fireEvent(row, 'layout', {
-      nativeEvent: {
-        layout: { x: 0, y: 0, width, height: heights[country] ?? 58 },
-      },
-    });
-  }
+/** No synthetic layout pass is required for the visible rows to appear. */
+export async function layoutDestinationCountries() {
   return screen.findByTestId('destination-countries');
 }
 
