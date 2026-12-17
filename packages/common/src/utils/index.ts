@@ -5,5 +5,6 @@
 
 export * from './mapUtils';
 export * from './courseMaps';
+export * from './booking';
 export * from './dateUtils';
 export * from './logger';
