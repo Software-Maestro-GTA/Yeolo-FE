@@ -116,6 +116,7 @@ it('같은 제출은 한 번만 요청하고 완료된 코스와 목록을 다�
     result.current.createCourse(input);
   });
   expect(result.current.generating).toBe(true);
+  expect(result.current.conditionsIgnored).toBe(false);
   await waitFor(() => expect(result.current.course).toEqual(course));
   await waitFor(() => expect(result.current.courses).toEqual([summary]));
   expect(posts.mock.calls).toEqual([
@@ -127,6 +128,7 @@ it('같은 제출은 한 번만 요청하고 완료된 코스와 목록을 다�
 
 it('409 실행 중인 작업은 응답의 ID를 저장한 후 GET으로 재연결한다', async () => {
   const reconnect = jest.fn();
+  let send!: ReadableStreamDefaultController<Uint8Array>;
   server.use(
     http.post(api, () =>
       HttpResponse.json(
@@ -147,12 +149,31 @@ it('409 실행 중인 작업은 응답의 ID를 저장한 후 GET으로 재연�
     ),
     http.get(api + '/generation/:jobId/events', ({ params }) => {
       reconnect(params.jobId, Object.values(window.sessionStorage));
-      return stream(complete);
+      return new HttpResponse(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            send = controller;
+          },
+        }),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      );
     }),
   );
   const { result } = renderHook(() => useCourses('owner', jest.fn()));
   act(() => result.current.createCourse(input));
+  await waitFor(() => expect(result.current.progress).toBe('동선 정리 중'));
+  expect(result.current.conditionsIgnored).toBe(true);
+  send.enqueue(
+    new TextEncoder().encode(
+      'event: progress\ndata: {"step":"CHECKING_BUDGET","message":"예산 확인 중"}\n\n',
+    ),
+  );
+  await waitFor(() => expect(result.current.progress).toBe('예산 확인 중'));
+  expect(result.current.conditionsIgnored).toBe(true);
+  send.enqueue(new TextEncoder().encode(complete));
+  send.close();
   await waitFor(() => expect(result.current.course).toEqual(course));
+  expect(result.current.conditionsIgnored).toBe(false);
   expect(reconnect.mock.calls).toEqual([[jobId, [jobId]]]);
   expect(window.sessionStorage.length).toBe(0);
 });

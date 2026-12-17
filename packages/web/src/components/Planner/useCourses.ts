@@ -64,13 +64,17 @@ async function streamCourse(
   payload: CourseCreateRequest | undefined,
   pendingId: string | null,
   remember: (jobId: string) => void,
+  onConditionsIgnored: () => void,
   callbacks: CourseStreamCallbacks,
   signal: AbortSignal,
 ) {
   const origin = window.location.origin;
   let jobId = pendingId;
-  let existing = Boolean(jobId && payload);
-  let message = '기존 코스에 다시 연결하고 있어요.';
+  let progress = {
+    step: 'RECONNECTING',
+    message: '기존 코스에 다시 연결하고 있어요.',
+  };
+  if (jobId && payload) onConditionsIgnored();
   if (payload && !jobId) {
     jobId = crypto.randomUUID();
     remember(jobId);
@@ -84,26 +88,19 @@ async function streamCourse(
       if (error instanceof JobAlreadyRunningError) {
         jobId = error.jobId;
         remember(jobId);
-        existing = true;
-        message = error.progress?.message || message;
+        onConditionsIgnored();
+        if (error.progress?.message) progress = error.progress;
       } else if (!canReconnect(error)) throw error;
     }
   }
   if (!jobId) throw new Error('진행 중인 코스가 없어요.');
-  const notice = existing
-    ? '새 조건을 적용하지 않고 진행 중인 코스를 이어서 보여드려요. '
-    : '';
-  callbacks.onProgress?.({ step: 'RECONNECTING', message: notice + message });
+  callbacks.onProgress?.(progress);
   try {
     return await reconnectCourseGenerationStream(
       origin,
       SESSION,
       jobId,
-      {
-        ...callbacks,
-        onProgress: (event) =>
-          callbacks.onProgress?.({ ...event, message: notice + event.message }),
-      },
+      callbacks,
       { signal },
     );
   } catch (error) {
@@ -138,6 +135,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
   } | null>(null);
   const [needsPreference, setNeedsPreference] = useState(false);
   const [canResume, setCanResume] = useState(false);
+  const [conditionsIgnored, setConditionsIgnored] = useState(false);
   const listRequest = useRef(0);
   const detailRequest = useRef(0);
   const stream = useRef<AbortController | null>(null);
@@ -234,6 +232,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
       setNeedsPreference(false);
       setLoadingDetail(false);
       setCanResume(false);
+      setConditionsIgnored(false);
 
       const remember = (id: string | null) => {
         if (signal.aborted) return;
@@ -249,6 +248,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
               payload,
               pending.current,
               remember,
+              () => setConditionsIgnored(true),
               callbacks,
               signal,
             );
@@ -329,6 +329,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
     openCourse,
     clearCourse,
     generating: state.isGenerating,
+    conditionsIgnored: state.isGenerating && conditionsIgnored,
     progress: state.progressMessage ?? '',
     error: detailError?.message ?? state.error,
     failedCourseId: detailError?.id ?? null,

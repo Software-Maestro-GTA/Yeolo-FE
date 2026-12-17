@@ -408,6 +408,41 @@
 .plan-progress {
   max-width: 324px;
 }
+.plan-generating {
+  justify-content: flex-start;
+  padding-top: clamp(24px, 5vh, 60px);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.plan-resume-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-radius: 16px;
+  background: var(--bg-soft);
+  color: var(--blue-ink);
+  text-align: left;
+  font-size: 15px;
+}
+.plan-resume-notice svg {
+  flex-shrink: 0;
+}
+.plan-resume-notice p {
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 2px;
+}
+.plan-generation-status {
+  width: min(100%, 480px);
+  margin-top: 12px;
+}
+.plan-generation-status p {
+  margin: 10px 0 20px;
+}
+.plan-generation-status .plan-progress {
+  margin-inline: auto;
+}
 .plan-progress {
   width: 100%;
   height: 8px;

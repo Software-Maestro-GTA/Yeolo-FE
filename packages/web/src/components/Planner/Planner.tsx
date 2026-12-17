@@ -12,6 +12,7 @@ import { TripFields } from './TripFields';
 import { Suggestions, SavedCourses } from './Collection';
 import { examples } from './examples';
 import { Account, Preference, useSession } from './Account';
+import { Icon } from './controls';
 import { initialDraft, requestFor, takeDraft, saveForLogin } from './trip';
 import './planner.css';
 
@@ -76,13 +77,35 @@ function Art() {
 
 function Generating({
   progress,
+  conditionsIgnored,
   onBack,
 }: {
   progress: string;
+  conditionsIgnored: boolean;
   onBack: () => void;
 }) {
   return (
-    <section className='plan-empty'>
+    <section className='plan-empty plan-generating'>
+      {conditionsIgnored && (
+        <aside className='plan-resume-notice' role='note'>
+          <Icon name='refresh' />
+          <div>
+            <strong>진행 중인 코스를 이어서 보여드려요.</strong>
+            <p>새로 입력한 조건은 적용되지 않아요.</p>
+          </div>
+        </aside>
+      )}
+      <div className='plan-generation-status'>
+        <h1>여행 코스를 만들고 있어요</h1>
+        <p className='text-muted' role='status'>
+          {progress}
+        </p>
+        <div
+          className='plan-progress'
+          role='progressbar'
+          aria-label='코스 생성 중'
+        />
+      </div>
       <video
         muted
         playsInline
@@ -98,15 +121,6 @@ function Generating({
           media='(prefers-reduced-motion: no-preference)'
         />
       </video>
-      <h1>여행 코스를 만들고 있어요</h1>
-      <div
-        className='plan-progress'
-        role='progressbar'
-        aria-label='코스 생성 중'
-      />
-      <p className='text-muted' role='status'>
-        {progress}
-      </p>
       <button type='button' className='underline' onClick={onBack}>
         홈으로 돌아가기
       </button>
@@ -284,7 +298,11 @@ export function Planner() {
           </div>
         )}
         {courses.generating ? (
-          <Generating progress={courses.progress} onBack={home} />
+          <Generating
+            progress={courses.progress}
+            conditionsIgnored={courses.conditionsIgnored}
+            onBack={home}
+          />
         ) : courses.loadingDetail ? (
           <div className='plan-empty' role='status'>
             여행 일정을 불러오고 있어요…
