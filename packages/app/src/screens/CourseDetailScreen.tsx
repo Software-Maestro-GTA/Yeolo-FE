@@ -435,8 +435,7 @@ export function CourseDetailScreen({
         <View style={styles.timelineRow}>
           <ItineraryTimelineItem
             stop={item.stop}
-            nextPlace={currentDayData?.stops[item.index + 1]?.place}
-            isLast={item.index === (currentDayData?.stops.length ?? 0) - 1}
+            previousPlace={currentDayData?.stops[item.index - 1]?.place}
           />
         </View>
       );

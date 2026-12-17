@@ -630,7 +630,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
       .spyOn(commonApi, 'getCourseDetailApi')
       .mockResolvedValue(mockCourseDetail);
 
-    const { getByText } = await render(
+    const { getByText, queryByText } = await render(
       <CourseDetailScreen courseId='test-course-id-123' />,
     );
 
@@ -642,7 +642,7 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
       expect(getByText(/90분/)).toBeTruthy();
       expect(getByText(/바다 전망 추천/)).toBeTruthy();
     });
-    expect(getByText(/대중교통 30분/)).toBeTruthy();
+    expect(queryByText(/대중교통 30분/)).toBeNull();
   });
 
   it('일자별 탭/섹션 선택 시 해당 일자의 일정 스탑 목록이 표시되어야 한다', async () => {
@@ -1222,26 +1222,39 @@ describe('CourseDetailScreen (FUN-3: 추천 일정 카드/타임라인 상세 �
   });
 });
 
-it('unknown 구간의 길찾기는 해당 날짜의 바로 다음 장소를 목적지로 전달한다', async () => {
+it('각 날짜의 첫 장소는 길찾기를 숨기고 이후에는 바로 앞 장소에서 출발한다', async () => {
   const course = JSON.parse(
     JSON.stringify(mockCourseDetail),
   ) as commonApi.CourseDetail;
-  course.itinerary.days[0].stops[0].transportToNext = {
-    type: 'unknown',
-    distance: null,
-    minutes: null,
-    memo: null,
-  };
+  const [firstDay, secondDay] = course.itinerary.days;
+  firstDay.stops.push({ ...secondDay.stops[0], sequence: 3 });
+  firstDay.stops[1].transportToNext = undefined;
   jest.spyOn(commonApi, 'getCourseDetailApi').mockResolvedValue(course);
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const screen = await render(
     <CourseDetailScreen courseId={course.courseId} />,
   );
-  const link = await screen.findByRole('link', {
-    name: 'Google 지도에서 길찾기',
-  });
-  await fireEvent.press(link);
-  const url = new URL(open.mock.calls[open.mock.calls.length - 1][0]);
-  expect(url.searchParams.get('origin_place_id')).toBe('place-1');
-  expect(url.searchParams.get('destination_place_id')).toBe('place-2');
+  await screen.findByText('함덕 해수욕장');
+  const [first, second, third] = screen.getAllByTestId('place-card');
+  expect(within(first).queryByRole('link', { name: /길찾기/ })).toBeNull();
+  expect(screen.queryByTestId('transit-card')).toBeNull();
+  await fireEvent.press(within(second).getByRole('link', { name: /길찾기/ }));
+  await fireEvent.press(within(third).getByRole('link', { name: /길찾기/ }));
+  expect(
+    open.mock.calls.map(([url]) => {
+      const params = new URL(url).searchParams;
+      return [
+        params.get('origin_place_id'),
+        params.get('destination_place_id'),
+      ];
+    }),
+  ).toEqual([
+    ['place-1', 'place-2'],
+    ['place-2', 'place-3'],
+  ]);
+
+  await fireEvent.press(screen.getByTestId('day-tab-2'));
+  expect(screen.getByText('비자림')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /길찾기/ })).toBeNull();
+  expect(screen.getByTestId('map-link-1')).toBeTruthy();
 });

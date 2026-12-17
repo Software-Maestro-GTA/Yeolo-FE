@@ -22,7 +22,7 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-it('새 코스 응답의 Google ID를 이름이 같은 장소 검색과 다음 장소 길찾기에 사용한다', async () => {
+it('새 코스 응답의 Google ID를 이름이 같은 장소 검색과 도착지 길찾기에 사용한다', async () => {
   const first = {
     sequence: 1,
     stayMinutes: 90,
@@ -82,18 +82,17 @@ it('새 코스 응답의 Google ID를 이름이 같은 장소 검색과 다음 �
   expect(detail.itinerary.days[0].mapImageUrl).toBe(mapImageUrl);
 
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
-  const ui = await render(
-    <ItineraryTimelineItem stop={stop} nextPlace={next.place} isLast={false} />,
-  );
+  const ui = await render(<ItineraryTimelineItem stop={stop} />);
   await fireEvent.press(ui.getByTestId('map-link-1'));
   const search = new URL(open.mock.calls[0][0]);
   expect(search.searchParams.get('query')).toBe('장 조르주');
   expect(search.searchParams.get('query_place_id')).toBe(
     'ChIJ_jean_georges_new_york_fixture',
   );
-  await fireEvent.press(
-    ui.getByRole('link', { name: 'Google 지도에서 길찾기' }),
+  await ui.rerender(
+    <ItineraryTimelineItem stop={next} previousPlace={stop.place} />,
   );
+  await fireEvent.press(ui.getByRole('link', { name: /길찾기/ }));
   const directions = new URL(open.mock.calls[1][0]);
   expect(directions.searchParams.get('origin_place_id')).toBe(
     'ChIJ_jean_georges_new_york_fixture',

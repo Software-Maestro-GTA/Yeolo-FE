@@ -425,10 +425,6 @@ export const UI_STRINGS = {
     TOTAL_BUDGET_VALUE: '₩78,000',
     BOTTOM_SHARE_BUTTON: '친구에게 코스 공유하기',
     SHARE_COURSE_BUTTON: '친구에게 코스 공유하기',
-    FREE_TRANSIT: '교통비 무료',
-    FREE_WALKING: '도보 무료',
-    SEPARATE_TRANSIT_COST: '교통비 별도',
-    MINUTES_SUFFIX: '분 소요',
     NO_INFO: '정보 없음',
     ERROR_TITLE: '코스 상세 조회 오류',
     BOOKING_ERROR_TITLE: '오류',
@@ -441,7 +437,6 @@ export const UI_STRINGS = {
     SHARE_FAIL_DEFAULT: '공유 링크를 생성하지 못했습니다.',
     DEFAULT_COURSE_TITLE: '여행 코스',
     DEFAULT_STAY_TIME: '60분 소요',
-    RECOMMENDED_ROUTE_TIP: '가장 효율적인 추천 동선으로 연결된 구간입니다.',
   },
 
   COURSE_LIST: {

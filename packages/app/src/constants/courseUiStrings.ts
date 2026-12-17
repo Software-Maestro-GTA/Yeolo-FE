@@ -58,8 +58,8 @@ export const COURSE_UI = {
   DAY_MAP_SEGMENT: (first: number, last: number) =>
     `Google 지도 · ${first === last ? first : `${first}–${last}`}번째 장소`,
   MAP_REFRESH: '지도 새로고침',
-  ROUTE_UNAVAILABLE: '이동 경로를 확인할 수 없어요',
-  DIRECTIONS_OPEN: 'Google 지도에서 길찾기',
+  DIRECTIONS_OPEN: (origin: string, destination: string) =>
+    `${origin}에서 ${destination}까지 Google 지도에서 길찾기`,
   UNKNOWN_PLACE: '장소명 없음',
   FLIGHT: '항공권 예약',
   FLIGHT_DESC: '최저가 항공권 비교',
@@ -68,13 +68,6 @@ export const COURSE_UI = {
   HOTEL_RECOMMENDED: '추천 숙소',
   HOTEL_GENERIC_DESC: '여행지 숙소 찾기',
   TICKET: '투어 · 티켓 예매',
-  TRANSPORT: {
-    walking: '도보',
-    transit: '대중교통',
-    driving: '자가용',
-    taxi: '택시',
-    none: '이동',
-  },
   MINUTES: '분',
   WEEKDAYS: ['일', '월', '화', '수', '목', '금', '토'],
   ALPHABET: ['ㄱ', 'ㄷ', 'ㅁ', 'ㅂ', 'ㅅ', 'ㅇ', 'ㅊ', 'ㅎ'],
