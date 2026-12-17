@@ -14,6 +14,8 @@ import { ApiError } from '../api/errors';
 
 export interface CourseStoreState extends CourseState {
   errorReason: CourseStreamErrorReason | null;
+  /** Last public milestone reached. The current AI step can be arbitrary or repeated. */
+  progressStage: 'LOADING_TASTE_PREFERENCE' | 'GENERATING_COURSE' | null;
   setProgress: (step: string, message: string) => void;
   setComplete: (courseId: string) => void;
   setError: (error: string, errorCode?: number) => void;
@@ -49,6 +51,7 @@ export const useCourseStore = create<CourseStoreState>((set, get) => {
       errorReason: null,
       createdCourseId: null,
       progressStep: 'INIT',
+      progressStage: null,
       progressMessage: '코스 생성 준비 중...',
     });
 
@@ -97,15 +100,23 @@ export const useCourseStore = create<CourseStoreState>((set, get) => {
     createdCourseId: null,
     isGenerating: false,
     progressStep: null,
+    progressStage: null,
     progressMessage: null,
     error: null,
     errorCode: null,
     errorReason: null,
 
     setProgress: (step: string, message: string) => {
+      const previous = get().progressStage;
       set({
         isGenerating: true,
         progressStep: step,
+        progressStage:
+          step === 'GENERATING_COURSE' || previous === 'GENERATING_COURSE'
+            ? 'GENERATING_COURSE'
+            : step === 'LOADING_TASTE_PREFERENCE'
+              ? step
+              : previous,
         progressMessage: message,
         error: null,
         errorCode: null,
@@ -138,6 +149,7 @@ export const useCourseStore = create<CourseStoreState>((set, get) => {
         createdCourseId: null,
         isGenerating: false,
         progressStep: null,
+        progressStage: null,
         progressMessage: null,
         error: null,
         errorCode: null,

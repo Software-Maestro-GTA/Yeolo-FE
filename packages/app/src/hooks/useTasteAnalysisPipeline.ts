@@ -99,9 +99,11 @@ function startRun(
   useTasteStore.getState().resetTasteState();
   const unsubscribe = useTasteStore.subscribe((state) => {
     if (!state.isAnalyzing || !state.progressStep) return;
-    const analyzing = state.progressStep === 'ANALYZING_PREFERENCE';
-    const preprocessing = state.progressStep === 'PREPROCESSING_IMAGE_METADATA';
     const current = run.snapshot.progress;
+    const analyzing =
+      state.progressStep === 'ANALYZING_PREFERENCE' ||
+      current.step3Status === 'IN_PROGRESS';
+    const preprocessing = state.progressStep === 'PREPROCESSING_IMAGE_METADATA';
     updateRun(run, {
       progress: {
         step1Status: 'COMPLETED',

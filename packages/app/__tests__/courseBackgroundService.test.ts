@@ -545,6 +545,7 @@ it('reports actual SSE stages and preserves the original callbacks', async () =>
         message: '취향 조회',
       });
       callbacks.onProgress({ step: 'GENERATING_COURSE', message: '코스 생성' });
+      callbacks.onProgress({ step: 'GENERATING_ROUTE', message: '동선 정리' });
       callbacks.onComplete(complete);
       return 'background-course';
     },
@@ -560,8 +561,9 @@ it('reports actual SSE stages and preserves the original callbacks', async () =>
   expect(native.updateAsync.mock.calls).toEqual([
     [id, '취향 조회', 0, 2],
     [id, '코스 생성', 1, 2],
+    [id, '동선 정리', 1, 2],
   ]);
-  expect(progress).toHaveBeenCalledTimes(2);
+  expect(progress).toHaveBeenCalledTimes(3);
   expect(completed).toHaveBeenCalledWith(complete);
 });
 

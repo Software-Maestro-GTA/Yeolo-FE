@@ -235,6 +235,20 @@ describe('CourseGeneratingScreen (TSK-58: 코스 생성 동적 단계 및 1초 �
     );
   });
 
+  it('처음 보는 단계와 이전 단계가 다시 와도 완료한 단계는 유지하고 메시지만 갱신한다', async () => {
+    const { setProgress } = useCourseStore.getState();
+    setProgress('GENERATING_COURSE', '코스 생성 중');
+    const screen = await render(<CourseGeneratingScreen />);
+    for (const step of ['GENERATING_ROUTE', 'LOADING_TASTE_PREFERENCE']) {
+      await act(async () => setProgress(step, step + ' 진행'));
+      expect(screen.getByTestId('step-1-completed')).toBeTruthy();
+      expect(screen.getByTestId('step-2-loading')).toBeTruthy();
+      expect(screen.getByTestId('progress-text')).toHaveTextContent(
+        step + ' 진행',
+      );
+    }
+  });
+
   it.each(['COMPLETE', 'UNKNOWN_STEP'])(
     'courseId 없는 %s 단계는 완료로 표시하거나 이동하지 않는다',
     async (progressStep) => {

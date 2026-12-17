@@ -189,6 +189,7 @@ export async function createBackgroundCourseStreamApi(
   owner.signal.addEventListener('abort', abortPost, { once: true });
   let expired = false;
   let completed = false;
+  let units = 0;
   let mode = '';
   let wasBackgrounded = AppState.currentState === 'background';
   const appStateSubscription = AppState.addEventListener('change', (state) => {
@@ -219,7 +220,7 @@ export async function createBackgroundCourseStreamApi(
         onProgress: (event) => {
           callbacks?.onProgress?.(event);
           if (expired) return;
-          const units = event.step === 'GENERATING_COURSE' ? 1 : 0;
+          if (event.step === 'GENERATING_COURSE') units = 1;
           void native
             .updateAsync(jobId, event.message, units, 2)
             .catch((error) => {
