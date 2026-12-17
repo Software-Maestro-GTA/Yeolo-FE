@@ -45,7 +45,12 @@ describe('다운로드 링크 이동 대상', () => {
     ['Windows 터치 PC', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 10],
     ['Linux', 'Mozilla/5.0 (X11; Linux x86_64)', 0],
     ['알 수 없는 기기', '', 0],
-  ])('%s는 홈페이지로 이동한다', (_name, userAgent, maxTouchPoints) => {
-    expect(getDownloadUrl({ userAgent, maxTouchPoints })).toBe('/');
-  });
+  ])(
+    '%s는 앱 소개의 다운로드 영역으로 이동한다',
+    (_name, userAgent, maxTouchPoints) => {
+      expect(getDownloadUrl({ userAgent, maxTouchPoints })).toBe(
+        '/about#download',
+      );
+    },
+  );
 });

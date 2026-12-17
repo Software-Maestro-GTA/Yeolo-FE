@@ -1,41 +1,53 @@
 /**
  * @file InviteContent.tsx
- * @description 초대 코스와 앱 열기·설치 안내를 배치하는 반응형 초대 조회 콘텐츠
+ * @description 초대된 일정을 먼저 보여주고 앱 열기와 설치 경로를 한곳에 제공합니다.
  */
+import Image from 'next/image';
 import type { ShareLinkDetailResponseData } from '@yeolo/common';
 import { InviteCard } from './InviteCard';
 import { DeepLinkBridge } from './DeepLinkBridge';
 import { StoreDownloadCTA } from './StoreDownloadCTA';
+import './invite.css';
 
 interface InviteContentProps {
   data: ShareLinkDetailResponseData;
   shareToken: string;
 }
 
-/** 조회된 코스와 해당 초대 토큰을 받아 앱에서 이어갈 수 있는 화면을 구성합니다. */
 export function InviteContent({ data, shareToken }: InviteContentProps) {
   return (
     <div className='invite-layout'>
-      <InviteCard data={data} />
-      <aside className='invite-actions' aria-labelledby='invite-action-title'>
-        <div className='invite-action-intro'>
-          <h2 id='invite-action-title'>
-            설레는 여행,
-            <br />
-            여로에서 함께해요.
-          </h2>
-          <p>
-            앱에서 여행 코스를 확인하고
-            <br />
-            함께할 여정을 준비해 보세요.
-          </p>
+      <div className='invite-wrap'>
+        <div className='invite-heading'>
+          <Image
+            alt=''
+            src='/about/booking-ticket.png'
+            width={64}
+            height={64}
+          />
+          <p>여행 코스 초대장</p>
         </div>
-        <DeepLinkBridge shareToken={shareToken} />
-        <p className='invite-app-hint'>
-          여로 앱이 설치되어 있다면 바로 열 수 있어요.
-        </p>
+        <div className='invite-sky' aria-hidden>
+          <Image
+            alt=''
+            src='/planner/cloud.png'
+            width={1024}
+            height={1024}
+            sizes='132px'
+          />
+          <Image
+            alt=''
+            src='/planner/booking-flight.png'
+            width={1024}
+            height={1024}
+            sizes='156px'
+          />
+        </div>
+        <InviteCard data={data}>
+          <DeepLinkBridge shareToken={shareToken} />
+        </InviteCard>
         <StoreDownloadCTA shareToken={shareToken} />
-      </aside>
+      </div>
     </div>
   );
 }

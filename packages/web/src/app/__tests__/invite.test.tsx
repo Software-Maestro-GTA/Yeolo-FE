@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { InviteContent } from '@/components/Invite/InviteContent';
 import { InviteCard } from '@/components/Invite/InviteCard';
 import { InviteErrorState } from '@/components/Invite/InviteErrorState';
@@ -44,6 +44,34 @@ describe('InviteCard Component', () => {
   it('omits the expiration notice when the link has no expiry', () => {
     render(<InviteCard data={{ ...mockData, expiresAt: null }} />);
     expect(screen.queryByText(/까지 유효해요/)).not.toBeInTheDocument();
+  });
+
+  it('keeps itinerary information visible if the cover or profile image fails', () => {
+    render(<InviteCard data={mockData} />);
+    const cover = screen.getByRole('img', { name: '제주도 코스 대표 사진' });
+    expect(cover).toHaveAttribute('src', mockData.course.coverImageUrl);
+    fireEvent.error(cover);
+    fireEvent.error(screen.getByAltText('성유'));
+    expect(screen.queryByAltText('성유')).not.toBeInTheDocument();
+    expect(screen.getByAltText('여행 지도')).toBeInTheDocument();
+    expect(screen.getByText('2박 3일')).toBeInTheDocument();
+    expect(screen.getByText('2026-09-01')).toHaveAttribute(
+      'dateTime',
+      '2026-09-01',
+    );
+  });
+
+  it('handles missing photos and a one-day trip', () => {
+    render(
+      <InviteCard
+        data={{
+          ...mockData,
+          course: { ...mockData.course, coverImageUrl: '', totalDays: 1 },
+        }}
+      />,
+    );
+    expect(screen.getByAltText('여행 지도')).toBeInTheDocument();
+    expect(screen.getByText('당일치기')).toBeInTheDocument();
   });
 
   it('shows the course and app actions together in the invitation layout', () => {
@@ -109,6 +137,9 @@ describe('InviteErrorState Component', () => {
       screen.getByRole('heading', { level: 1, name: '일시적인 오류 발생' }),
     ).toBeInTheDocument();
     expect(screen.getByText(/잠시 후 다시 시도/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '다시 시도' }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('만료된 공유 링크')).not.toBeInTheDocument();
   });
 
@@ -163,6 +194,21 @@ describe('DeepLinkBridge & StoreDownloadCTA Component', () => {
     render(<StoreDownloadCTA shareToken={shareToken} userAgent='ios' />);
 
     expect(screen.getByText('App Store에서 다운로드')).toBeInTheDocument();
+  });
+
+  it('offers the same App Store link as /download on a desktop-mode iPad', () => {
+    const device = jest.spyOn(window, 'navigator', 'get').mockReturnValue({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',
+      maxTouchPoints: 5,
+    } as Navigator);
+    try {
+      render(<StoreDownloadCTA shareToken={shareToken} />);
+      expect(screen.getByRole('link')).toHaveAccessibleName(
+        'App Store에서 다운로드',
+      );
+    } finally {
+      device.mockRestore();
+    }
   });
 
   it('renders Android smart banner when userAgent is Android', () => {
