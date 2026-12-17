@@ -2,6 +2,7 @@
  * @file appVersionService.test.ts
  * @description Verifies native app version selection and Expo Go configuration fallback before API requests.
  */
+const mockSetClientPlatform = jest.fn();
 const mockSetAppVersion = jest.fn();
 const mockSetVersionMismatchHandler = jest.fn();
 let mockNativeApplicationVersion: string | null = '1.2.1';
@@ -10,6 +11,7 @@ let mockAppOwnership: string | null = null;
 let mockConfiguredVersion: string | undefined = '9.9.9';
 
 jest.mock('@yeolo/common', () => ({
+  setClientPlatform: mockSetClientPlatform,
   setAppVersion: mockSetAppVersion,
   setVersionMismatchHandler: mockSetVersionMismatchHandler,
 }));
@@ -35,8 +37,10 @@ jest.mock('expo-constants', () => ({
 }));
 
 describe('appVersionService', () => {
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(() => {
     jest.resetModules();
+    mockSetClientPlatform.mockClear();
     mockSetAppVersion.mockClear();
     mockSetVersionMismatchHandler.mockClear();
     mockNativeApplicationVersion = '1.2.1';
@@ -44,6 +48,15 @@ describe('appVersionService', () => {
     mockAppOwnership = null;
     mockConfiguredVersion = '9.9.9';
   });
+
+  it.each(['ios', 'android', 'web'])(
+    '첫 요청 전 %s 실행 환경을 등록한다',
+    (os) => {
+      jest.replaceProperty(require('react-native').Platform, 'OS', os);
+      require('../src/services/appVersionService');
+      expect(mockSetClientPlatform).toHaveBeenCalledWith(os);
+    },
+  );
 
   it('configures the common client with the installed native app version', () => {
     const service = require('../src/services/appVersionService');

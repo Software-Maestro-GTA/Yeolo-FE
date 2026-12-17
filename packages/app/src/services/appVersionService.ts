@@ -1,12 +1,14 @@
 /**
  * @file appVersionService.ts
- * @description Configures the installed release version and retains update notices during app startup.
+ * @description Configures the client platform and installed release version and retains update notices during app startup.
  */
+import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { nativeApplicationVersion } from 'expo-application';
 import {
   AppVersionMismatchError,
   setAppVersion,
+  setClientPlatform,
   setVersionMismatchHandler,
 } from '@yeolo/common';
 
@@ -16,6 +18,9 @@ export const APP_VERSION =
   Constants.expoConfig?.version ||
   '';
 
+setClientPlatform(
+  Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
+);
 setAppVersion(APP_VERSION);
 
 let mismatch: AppVersionMismatchError | null = null;

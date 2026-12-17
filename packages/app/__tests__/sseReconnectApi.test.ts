@@ -19,6 +19,7 @@ import { ApiError, AppVersionMismatchError } from '../../common/src/api/errors';
 import {
   setAcceptLanguage,
   setAppVersion,
+  setClientPlatform,
   setVersionMismatchHandler,
 } from '../../common/src/api/kyClient';
 
@@ -63,6 +64,7 @@ function stream(events: string) {
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 beforeEach(() => {
+  setClientPlatform('ios');
   setAppVersion(appVersion);
   setAcceptLanguage('ko');
 });
@@ -70,6 +72,7 @@ afterEach(() => {
   jest.useRealTimers();
   server.resetHandlers();
   setAppVersion('');
+  setClientPlatform('web');
   setVersionMismatchHandler(null);
 });
 afterAll(() => server.close());
@@ -237,6 +240,7 @@ describe.each([
       expect(request.headers.get('Authorization')).toBe(`Bearer ${token}`);
       expect(request.headers.get('Accept')).toBe('text/event-stream');
       expect(request.headers.get('Accept-Language')).toBe('ko');
+      expect(request.headers.get('X-Client-Platform')).toBe('ios');
       expect(request.headers.get('X-App-Version')).toBe(appVersion);
       expect(onProgress).toHaveBeenCalledTimes(1);
       expect(onProgress).toHaveBeenCalledWith(progress);

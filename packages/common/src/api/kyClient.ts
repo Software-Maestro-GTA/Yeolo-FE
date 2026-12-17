@@ -1,9 +1,9 @@
 /**
  * @file kyClient.ts
- * @description Shared language/version headers, HTTP 426 update handling, and single-flight authentication refresh.
+ * @description Shared platform, language and version headers, HTTP 426 update handling, and single-flight authentication refresh.
  */
 import ky, { type KyInstance, type Options } from 'ky';
-import type { RefreshTokenResponse } from '../types/auth';
+import type { ClientPlatform, RefreshTokenResponse } from '../types/auth';
 import { ApiError, AppVersionMismatchError } from './errors';
 import { logger } from '../utils/logger';
 
@@ -22,8 +22,23 @@ let globalTokenSetter: TokenSetter | null = null;
 let globalUnauthorizedHandler: UnauthorizedHandler | null = null;
 let globalAcceptLanguage = 'ko';
 let globalAppVersion = '';
+let clientPlatform: ClientPlatform = 'web';
 let globalVersionMismatchHandler:
   ((error: AppVersionMismatchError) => void | Promise<void>) | null = null;
+
+/** 웹은 기본값을 사용하고 네이티브 앱은 첫 요청 전 실행 환경을 등록합니다. */
+export function setClientPlatform(platform: ClientPlatform): void {
+  clientPlatform = platform;
+}
+
+/** ky 외에 프로필 업로드와 스트림에서도 동일한 실행 환경을 전달합니다. */
+export function getClientHeaders(): Record<string, string> {
+  const version = getAppVersion();
+  return {
+    'X-Client-Platform': clientPlatform,
+    ...(version ? { 'X-App-Version': version } : {}),
+  };
+}
 
 /** Sets the running platform's release version before its first API request. */
 export function setAppVersion(version: string): void {
@@ -32,7 +47,7 @@ export function setAppVersion(version: string): void {
 
 /** Returns the configured release version for native upload and streaming transports. */
 export function getAppVersion(): string {
-  return globalAppVersion;
+  return clientPlatform === 'web' ? '' : globalAppVersion;
 }
 
 /** Registers platform update guidance; null removes the handler on teardown. */
@@ -42,8 +57,11 @@ export function setVersionMismatchHandler(
   globalVersionMismatchHandler = handler;
 }
 
-function injectAppVersion(request: Request): void {
-  if (globalAppVersion && !request.headers.has('X-App-Version')) {
+function injectClientHeaders(request: Request, skipVersion = false): void {
+  request.headers.set('X-Client-Platform', clientPlatform);
+  if (clientPlatform === 'web' || skipVersion) {
+    request.headers.delete('X-App-Version');
+  } else if (globalAppVersion && !request.headers.has('X-App-Version')) {
     request.headers.set('X-App-Version', globalAppVersion);
   }
 }
@@ -85,10 +103,8 @@ export async function assertCompatibleAppVersion(
   throw error;
 }
 
-let refreshPromise: Promise<{
-  accessToken: string;
-  refreshToken: string;
-}> | null = null;
+type Tokens = RefreshTokenResponse['data'];
+const pendingRefreshes = new Map<string, Promise<Tokens>>();
 
 /**
  * Configure global token getter callback.
@@ -148,19 +164,8 @@ export async function refreshTokenApi(
     Authorization: `Bearer ${refreshToken}`,
     'Content-Type': 'application/json',
     'Accept-Language': globalAcceptLanguage,
-    ...(globalAppVersion ? { 'X-App-Version': globalAppVersion } : {}),
+    ...getClientHeaders(),
   };
-
-  logger.info(`[AuthAPI] refreshTokenApi -> POST ${targetUrl}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept-Language': globalAcceptLanguage,
-      Authorization: `Bearer ${refreshToken ? `${refreshToken.slice(0, 15)}...` : 'none'}`,
-    },
-    body: {
-      refreshToken: refreshToken ? `${refreshToken.slice(0, 15)}...` : 'none',
-    },
-  });
 
   const response = await ky.post(targetUrl, {
     headers,
@@ -174,63 +179,71 @@ export async function refreshTokenApi(
     .json()
     .catch(() => null)) as RefreshTokenResponse | null;
 
-  logger.info(
-    `[AuthAPI] refreshTokenApi <- Response Status: ${response.status}`,
-    {
-      status: response.status,
-      ok: response.ok,
-      body: result,
-    },
-  );
-
-  if (!response.ok || !result || result.status !== 200) {
-    const errorStatus = result?.status || response.status;
-    const errorMessage =
-      result?.message ||
-      (result as any)?.error ||
-      'Refresh Token이 유효하지 않거나 만료되었습니다.';
-    logger.error(
-      `[AuthAPI] refreshTokenApi error (${errorStatus}):`,
-      errorMessage,
-      'body:',
-      result,
+  if (!response.ok || result?.status !== 200) {
+    throw new ApiError(
+      response.ok ? result?.status || 502 : response.status,
+      result?.message || '토큰을 갱신하지 못했습니다.',
     );
-    throw new ApiError(errorStatus, errorMessage);
   }
-
+  if (!result.data?.accessToken || !result.data.refreshToken) {
+    throw new ApiError(502, '갱신한 인증 정보를 확인할 수 없습니다.');
+  }
   return result;
 }
 
+/** 로그아웃 또는 계정 전환 중 끝난 갱신은 현재 세션을 변경하지 않습니다. */
+async function verifySession(refreshToken: string) {
+  if (
+    globalTokenGetter &&
+    (await globalTokenGetter()).refreshToken !== refreshToken
+  ) {
+    throw new DOMException('로그인 세션이 변경되었습니다.', 'AbortError');
+  }
+}
+
 /**
- * Executes a single-flight token refresh process to prevent concurrent duplicate refresh requests.
- *
- * @param apiUrl Base backend API URL
- * @param refreshToken Current refresh token
- * @returns Promise<{ accessToken: string; refreshToken: string }>
+ * 앱 복원과 인증 만료 처리가 겹쳐도 같은 세션의 토큰 쌍을 한 번만 교체합니다.
+ * @param apiUrl 여로 API 주소
+ * @param refreshToken 갱신을 시작한 세션의 토큰
+ * @returns 저장 처리를 마친 새 토큰 쌍
+ * @throws 세션이 변경되면 AbortError, 인증이 거절되면 ApiError
  */
-async function executeTokenRefresh(
+export function refreshSession(
   apiUrl: string,
   refreshToken: string,
-): Promise<{ accessToken: string; refreshToken: string }> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const refreshResponse = await refreshTokenApi(apiUrl, refreshToken);
-        const { accessToken: newAccess, refreshToken: newRefresh } =
-          refreshResponse.data;
+): Promise<Tokens> {
+  const existing = pendingRefreshes.get(refreshToken);
+  if (existing) return existing;
+  const pending = refreshTokenApi(apiUrl, refreshToken)
+    .then(async ({ data }) => {
+      await verifySession(refreshToken);
+      await globalTokenSetter?.(data.accessToken, data.refreshToken);
+      return data;
+    })
+    .finally(() => pendingRefreshes.delete(refreshToken));
+  pendingRefreshes.set(refreshToken, pending);
+  return pending;
+}
 
-        if (globalTokenSetter) {
-          await globalTokenSetter(newAccess, newRefresh);
-        }
+/** API-USER-3은 로그인 필수인 읽기 전용 요청이다. 검증할 때는 언어 설정을 변경하지 않는다. */
+export const SESSION_CHECK_PATH = '/api/users/me/language';
 
-        return { accessToken: newAccess, refreshToken: newRefresh };
-      } finally {
-        refreshPromise = null;
-      }
-    })();
+/** @returns API-AUTH-3에서 갱신 없이 종료할 수 있는 401인지 여부. 구버전 응답은 일반 갱신 경로로 보낸다. */
+export async function isTerminalSessionError(
+  response: Response,
+): Promise<boolean> {
+  if (response.status !== 401) return false;
+  try {
+    const body = await response.clone().json();
+    const code = body?.data?.code;
+    return (
+      code === 'SESSION_REVOKED' ||
+      code === 'ACCOUNT_WITHDRAWN' ||
+      code === 'INVALID_REFRESH_TOKEN'
+    );
+  } catch {
+    return false;
   }
-
-  return refreshPromise;
 }
 
 /**
@@ -250,7 +263,7 @@ export function createHttpClient(
     hooks: {
       beforeRequest: [
         async ({ request }) => {
-          injectAppVersion(request);
+          injectClientHeaders(request);
           if (!request.headers.has('Accept-Language') && globalAcceptLanguage) {
             request.headers.set('Accept-Language', globalAcceptLanguage);
           }
@@ -277,38 +290,38 @@ export function createHttpClient(
             response.status === 401 &&
             !request.url.includes('/api/auth/refresh')
           ) {
-            logger.warn(
-              '[HttpClient] 401 Unauthorized detected! Attempting Silent Refresh...',
-            );
-
+            const ended = await isTerminalSessionError(response);
+            if (request.signal.aborted) return response;
+            const current = await globalTokenGetter?.();
+            const currentRefreshToken = current?.refreshToken;
+            if (
+              current?.accessToken &&
+              request.headers.get('Authorization') !==
+                'Bearer ' + current.accessToken
+            ) {
+              throw new DOMException(
+                '로그인 세션이 변경되었습니다.',
+                'AbortError',
+              );
+            }
+            let expectedRefreshToken = currentRefreshToken;
             try {
-              let currentRefreshToken: string | null | undefined;
-              if (globalTokenGetter) {
-                const tokens = await globalTokenGetter();
-                currentRefreshToken = tokens.refreshToken;
-              }
-
-              if (currentRefreshToken) {
+              if (currentRefreshToken && !ended) {
                 const targetApiUrl =
                   (baseUrl && baseUrl.replace(/\/$/, '')) ||
                   new URL(request.url).origin;
-                const newTokens = await executeTokenRefresh(
+                const newTokens = await refreshSession(
                   targetApiUrl,
                   currentRefreshToken,
                 );
 
+                expectedRefreshToken = newTokens.refreshToken;
                 // Retry original request with new access token
                 const newHeaders: Record<string, string> = {};
                 request.headers.forEach((value, key) => {
                   newHeaders[key.toLowerCase()] = value;
                 });
                 newHeaders.authorization = `Bearer ${newTokens.accessToken}`;
-                if (globalAppVersion && !newHeaders['x-app-version']) {
-                  newHeaders['x-app-version'] = globalAppVersion;
-                }
-                if (!newHeaders['accept-language'] && globalAcceptLanguage) {
-                  newHeaders['accept-language'] = globalAcceptLanguage;
-                }
                 const retriedResponse = await ky(request.url, {
                   method: request.method,
                   headers: newHeaders,
@@ -321,22 +334,19 @@ export function createHttpClient(
                 });
                 await checkAppVersion(retriedResponse);
                 if (retriedResponse.status !== 401) return retriedResponse;
-              } else {
-                logger.warn(
-                  '[HttpClient] No Refresh Token available for silent refresh.',
-                );
               }
             } catch (refreshError) {
+              // 네트워크 오류와 서버 장애는 세션 만료의 근거가 아닙니다.
               if (
-                refreshError instanceof AppVersionMismatchError ||
+                !(refreshError instanceof ApiError) ||
+                refreshError.status !== 401 ||
                 request.signal.aborted
               ) {
                 throw refreshError;
               }
-              logger.error('[HttpClient] Silent Refresh failed:', refreshError);
             }
-
-            // If refresh failed or no refresh token was present, notify unauthorized
+            if (expectedRefreshToken) await verifySession(expectedRefreshToken);
+            // 인증이 거절된 세션만 정리합니다.
             if (globalUnauthorizedHandler) {
               try {
                 await globalUnauthorizedHandler();
@@ -386,7 +396,7 @@ export function createPublicHttpClient(
       ...customOptions.hooks,
       beforeRequest: [
         ({ request }) => {
-          if (!skipAppVersionCheck) injectAppVersion(request);
+          injectClientHeaders(request, skipAppVersionCheck);
           if (!request.headers.has('Accept-Language') && globalAcceptLanguage) {
             request.headers.set('Accept-Language', globalAcceptLanguage);
           }

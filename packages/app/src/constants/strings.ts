@@ -1,6 +1,6 @@
 /**
  * @file strings.ts
- * @description Centralized UI string constants for UI v2 and legacy fallbacks.
+ * @description Centralized UI strings for app screens, session guidance and legacy fallbacks.
  */
 
 /**
@@ -84,6 +84,8 @@ export const UI_STRINGS = {
     APPLE_LOGIN_FAIL_DEFAULT:
       'Apple 로그인에 실패했습니다. 다시 시도해 주세요.',
     LOGIN_ERROR_TITLE: '로그인 오류',
+    SESSION_EXPIRED: '로그인이 만료됐어요',
+    LOGIN_AGAIN: '계속하려면 다시 로그인해 주세요.',
   },
   HOME: {
     RECOMMENDED_TITLE: '추천 여행 코스',
@@ -475,8 +477,14 @@ export const UI_STRINGS = {
     LOGOUT_LINK: '로그아웃',
     WITHDRAW_LINK: '탈퇴하기',
     LOGOUT: '로그아웃',
+    LOGOUT_ALL: '전체 기기 로그아웃',
     WITHDRAW: '회원 탈퇴',
-    LOGOUT_CONFIRM: '로그아웃하시겠습니까?',
+    LOGOUT_CONFIRM: '이 기기에서만 로그아웃할까요?',
+    LOGOUT_ALL_CONFIRM:
+      '이 기기를 포함한 모든 기기와 브라우저에서 로그아웃할까요?\n저장한 코스와 취향 정보는 유지돼요.',
+    LOGOUT_PENDING: '로그아웃 중…',
+    LOGOUT_FAILED: '로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.',
+    LOGOUT_RETRY: '다시 시도',
     WITHDRAW_NOTICE: '정말 탈퇴하시겠습니까?',
     LOGOUT_DESC: '로그아웃 시 세션이 종료됩니다.',
     WITHDRAW_CONFIRM: '탈퇴 시 모든 데이터가 삭제되며 복구할 수 없습니다.',

@@ -2,7 +2,11 @@
  * @file taste.ts
  * @description Shared taste analysis API with cancellable analysis and reconnection streams (API-PREF-3 and API-JOB-1), plus profile retrieval (API-PREF-4).
  */
-import { createHttpClient, getAcceptLanguage, getAppVersion } from './kyClient';
+import {
+  createHttpClient,
+  getAcceptLanguage,
+  getClientHeaders,
+} from './kyClient';
 import type {
   AnalyzeTastePayload,
   StreamCallbacks,
@@ -120,11 +124,11 @@ export function analyzeTastePreferenceStream(
     payload.images?.length,
   );
   const normalizedUrl = apiUrl.replace(/\/$/, '');
-  const appVersion = getAppVersion();
+  const clientHeaders = getClientHeaders();
   const headers: Record<string, string> = {
     'Accept-Language': getAcceptLanguage(),
     'Content-Type': 'application/json',
-    ...(appVersion ? { 'X-App-Version': appVersion } : {}),
+    ...clientHeaders,
     ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     ...(options?.jobId ? { 'Idempotency-Key': options.jobId } : {}),
   };

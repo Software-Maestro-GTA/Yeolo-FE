@@ -1,13 +1,15 @@
 /**
  * @file useAuthMutations.ts
- * @description Custom TanStack Query mutations for user logout and account withdrawal actions (FUN-4, API-FB-11, API-USER-2).
+ * @description Auth, current-session and all-device logout, withdrawal and preference mutations.
  */
 import { useMutation, UseMutationOptions } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   loginWithGoogleApi,
   loginWithAppleApi,
+  ApiError,
   logoutApi,
+  logoutAllApi,
   withdrawApi,
   updatePreferencesApi,
   savePhotoConsentApi,
@@ -124,20 +126,29 @@ export function useAppleLoginMutation({
   });
 }
 
+export type LogoutScope = 'current' | 'all';
+
 export interface UseLogoutMutationOptions {
-  options?: UseMutationOptions<LogoutResponse, Error, void>;
+  options?: UseMutationOptions<LogoutResponse, Error, LogoutScope>;
 }
 
+/**
+ * @param options TanStack mutation callbacks for the requested logout scope.
+ * @returns A mutation sending just the session's access token (API-AUTH-4/5).
+ * @throws ApiError if authentication is missing or the server rejects logout.
+ */
 export function useLogoutMutation({ options }: UseLogoutMutationOptions = {}) {
   const apiUrl = process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
 
-  return useMutation<LogoutResponse, Error, void>({
-    mutationFn: async () => {
+  return useMutation<LogoutResponse, Error, LogoutScope>({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async (scope) => {
       const token = await AsyncStorage.getItem('accessToken');
-      const refreshToken = await AsyncStorage.getItem('refreshToken');
-      return await logoutApi(apiUrl, token || undefined, {
-        refreshToken: refreshToken || undefined,
-      });
+      if (!token) throw new ApiError(401, UI_STRINGS.AUTH.SESSION_EXPIRED);
+      return scope === 'all'
+        ? logoutAllApi(apiUrl, token)
+        : logoutApi(apiUrl, token);
     },
     ...options,
   });

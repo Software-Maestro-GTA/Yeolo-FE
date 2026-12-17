@@ -1,12 +1,32 @@
 /**
  * @file authService.ts
- * @description Google Sign-in helper functions encapsulating native @react-native-google-signin/google-signin SDK.
+ * @description Native sign-in, local session storage and deduplicated session expiry notifications.
  */
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { logger } from '@yeolo/common';
-import { UI_STRINGS } from '../constants';
+import { createHttpClient, logger, SESSION_CHECK_PATH } from '@yeolo/common';
+import { APP_CONFIG, UI_STRINGS } from '../constants';
+
+/** 인증 거절과 토큰 갱신은 공통 인터셉터가 처리한다. 일시적 장애에는 현재 세션을 유지한다. */
+export async function checkStoredSession(signal?: AbortSignal): Promise<void> {
+  const client = createHttpClient(
+    process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL,
+    { retry: 0 },
+  );
+  try {
+    await client.get(SESSION_CHECK_PATH.slice(1), {
+      signal,
+      cache: 'no-store',
+    });
+  } catch (error) {
+    if (
+      !signal?.aborted &&
+      !(error instanceof Error && error.name === 'AbortError')
+    )
+      logger.warn('[AuthService] 세션 확인을 완료하지 못했습니다.');
+  }
+}
 
 /**
  * Configure the native Google Sign-in SDK.
@@ -135,14 +155,17 @@ export const signOutGoogle = async (): Promise<void> => {
   }
 };
 
-/**
- * Clear local session tokens and user data from AsyncStorage.
- */
-export const clearLocalSession = async (): Promise<void> => {
-  await AsyncStorage.removeItem('accessToken');
-  await AsyncStorage.removeItem('refreshToken');
-  await AsyncStorage.removeItem('user');
-};
+export const SESSION_STORAGE_KEYS = [
+  'accessToken',
+  'refreshToken',
+  'user',
+  'recentCourseId',
+  'hasCompletedOnboarding',
+];
+
+/** Removes only data belonging to the signed-in session. */
+export const clearLocalSession = (): Promise<void> =>
+  AsyncStorage.multiRemove(SESSION_STORAGE_KEYS);
 
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
@@ -159,10 +182,24 @@ export const onUnauthorized = (
   };
 };
 
-/**
- * Trigger session cleanup and notify all registered listeners to redirect to login.
- */
-export const notifyUnauthorized = async (): Promise<void> => {
+let pendingExpiry: Promise<void> | undefined;
+
+/** Coalesces simultaneous 401s from the HTTP client and the React Query fallback. */
+export const notifyUnauthorized = (): Promise<void> => {
+  pendingExpiry ??= expireSession().finally(() => {
+    pendingExpiry = undefined;
+  });
+  return pendingExpiry;
+};
+
+async function expireSession(): Promise<void> {
+  // The HTTP client may have completed cleanup before React Query sees the same error.
+  const stored = await AsyncStorage.multiGet([
+    'accessToken',
+    'refreshToken',
+    'user',
+  ]);
+  if (!stored.some(([, value]) => value)) return;
   logger.warn(
     '[AuthService] 401 Unauthorized detected! Clearing local session and redirecting to login...',
   );
@@ -174,4 +211,4 @@ export const notifyUnauthorized = async (): Promise<void> => {
       logger.error('[AuthService] Error executing 401 listener:', e);
     }
   });
-};
+}

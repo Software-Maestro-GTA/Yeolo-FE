@@ -10,6 +10,7 @@ import { analyzeTastePreferenceStream } from '../../common/src/api/taste';
 import {
   setAcceptLanguage,
   setAppVersion,
+  setClientPlatform,
   setVersionMismatchHandler,
 } from '../../common/src/api/kyClient';
 import { AppVersionMismatchError } from '../../common/src/api/errors';
@@ -55,6 +56,7 @@ beforeEach(() => {
     writable: true,
     value: undefined,
   });
+  setClientPlatform('ios');
   setAppVersion('9.8.7');
   setAcceptLanguage('ko');
   setVersionMismatchHandler(mismatch);
@@ -66,6 +68,7 @@ afterEach(() => {
   server.resetHandlers();
   setVersionMismatchHandler(null);
   setAppVersion('');
+  setClientPlatform('web');
   jest.clearAllMocks();
 });
 afterAll(() => server.close());
@@ -76,6 +79,7 @@ it('fetch 프로필 업로드에 버전을 보내고 브라우저가 생성한 m
   let displayName: FormDataEntryValue | null = null;
   server.use(
     http.patch('*/api/users/me/profile', async ({ request }) => {
+      expect(request.headers.get('X-Client-Platform')).toBe('ios');
       version = request.headers.get('X-App-Version');
       contentType = request.headers.get('Content-Type');
       expect(request.headers.get('Authorization')).toBe('Bearer user-token');
@@ -98,6 +102,7 @@ it('취향 분석 SSE 요청에 버전을 보내고 정상 완료 이벤트를 �
   let version: string | null = null;
   server.use(
     http.post('*/api/users/me/taste-profile/analysis', async ({ request }) => {
+      expect(request.headers.get('X-Client-Platform')).toBe('ios');
       version = request.headers.get('X-App-Version');
       expect(request.headers.get('Authorization')).toBe('Bearer user-token');
       expect(await request.json()).toEqual(payload);
@@ -179,6 +184,7 @@ it('네이티브 XHR 업로드에 버전을 보내고 FormData 경계를 직접 
   await expect(update()).resolves.toEqual(profileResult);
   expect(xhr.headers).toEqual({
     'Accept-Language': 'ko',
+    'X-Client-Platform': 'ios',
     'X-App-Version': '9.8.7',
     Authorization: 'Bearer user-token',
   });
