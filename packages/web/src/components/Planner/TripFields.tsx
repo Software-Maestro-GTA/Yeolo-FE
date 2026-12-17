@@ -5,13 +5,13 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { calculateTotalDays } from '@yeolo/common';
 import {
-  calculateTotalDays,
-  fetchCountriesApi,
-  fetchCitiesApi,
-  searchLocationsApi,
-} from '@yeolo/common';
+  useCountries,
+  useDestinations,
+  usePrefetchCountries,
+} from './useLocations';
 import { Sheet, Icon } from './controls';
 import {
   dateKey,
@@ -54,70 +54,10 @@ function Places({
   onClose,
 }: PickerProps & { select: (place: Destination) => void }) {
   const [country, setCountry] = useState('');
-  const [countries, setCountries] = useState<string[]>([]);
   const [query, setQuery] = useState('');
-  const [items, setItems] = useState<Destination[]>([]);
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [failedList, setFailedList] = useState(false);
-  const [retry, setRetry] = useState(0);
   const term = query.trim();
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    setFailedList(false);
-    fetchCountriesApi(location.origin, signal)
-      .then((result) => {
-        if (!signal.aborted)
-          setCountries(result.data.countries.map((c) => c.countryName));
-      })
-      .catch(() => {
-        if (!signal.aborted) setFailedList(true);
-      });
-    return () => controller.abort();
-  }, [retry]);
-  useEffect(() => {
-    if (!term && !country) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    setPending(true);
-    setFailed(false);
-    const timer = setTimeout(
-      async () => {
-        try {
-          const groups = term
-            ? (await searchLocationsApi(location.origin, term, signal)).data
-                .results
-            : [
-                {
-                  countryName: country,
-                  cities: (
-                    await fetchCitiesApi(location.origin, country, signal)
-                  ).data.cities,
-                },
-              ];
-          if (!signal.aborted)
-            setItems(
-              groups.flatMap(({ countryName, cities }) =>
-                cities.map(({ cityName }) => ({
-                  country: countryName,
-                  city: cityName,
-                })),
-              ),
-            );
-        } catch {
-          if (!signal.aborted) setFailed(true);
-        } finally {
-          if (!signal.aborted) setPending(false);
-        }
-      },
-      term ? 250 : 0,
-    );
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [term, country, retry]);
+  const countries = useCountries();
+  const { items, failed, retry } = useDestinations(country, term);
   const popular = !term && !country;
   const visible = popular ? picks.flat() : items;
   return (
@@ -135,7 +75,7 @@ function Places({
       </label>
       <div className='place-lists'>
         <div aria-label='국가' className='place-countries'>
-          {['', ...countries].map((name) => (
+          {['', ...(countries.items ?? [])].map((name) => (
             <button
               type='button'
               key={name}
@@ -147,19 +87,20 @@ function Places({
               {name || '인기'}
             </button>
           ))}
-          {failedList && (
-            <button type='button' onClick={() => setRetry((n) => n + 1)}>
+          {countries.failed && (
+            <button type='button' onClick={countries.retry}>
               국가 다시 불러오기
             </button>
           )}
         </div>
         <div key={term || country} aria-label='도시' className='place-cities'>
-          {!popular && pending ? (
-            <p role='status'>여행지를 찾고 있어요…</p>
-          ) : !popular && failed ? (
-            <button type='button' onClick={() => setRetry((n) => n + 1)}>
+          {failed && (
+            <button type='button' onClick={retry}>
               여행지 다시 불러오기
             </button>
+          )}
+          {!visible ? (
+            !failed && <p role='status'>여행지를 찾고 있어요…</p>
           ) : visible.length ? (
             visible.map((place) => (
               <button
@@ -349,6 +290,7 @@ export function TripFields({
   update: (value: Draft) => void;
   onCreate: () => void;
 }) {
+  usePrefetchCountries();
   const [dialog, setDialog] = useState<
     'destination' | 'dates' | 'budget' | null
   >(null);
