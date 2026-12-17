@@ -1,6 +1,6 @@
 /**
  * @file session.test.ts
- * @description 웹 OAuth, 세션별 갱신과 로그아웃, 회원 탈퇴와 코스 스트림 전달을 검증합니다.
+ * @description 웹 인증과 세션 종료, 코스 스트림 및 예약 제휴 API의 요청 전달을 검증합니다.
  * @jest-environment node
  */
 import { NextRequest, type NextResponse } from 'next/server';
@@ -373,6 +373,122 @@ it('공개 여행지 조회에는 인증 헤더와 쿠키를 전달하지 않는
   });
   expect(headers?.has('cookie')).toBe(false);
   expect(headers?.has('authorization')).toBe(false);
+});
+
+const emptyPage = { items: [], page: 2, totalCount: 0, hasMore: false };
+
+it.each([
+  ['airports', 'keyword=인천', { airports: [] }],
+  ['regions', 'keyword=도쿄&isDomestic=false', { regions: [] }],
+  [
+    'hotels',
+    'regionId=12&checkIn=2027-03-01&checkOut=2027-03-03&adultCount=2&page=2',
+    emptyPage,
+  ],
+  ['tickets', 'keyword=도쿄+투어%26티켓&page=2', emptyPage],
+  ['coupons', '', { coupons: [] }],
+] as const)(
+  '마이리얼트립 %s 조회에 검색 조건과 웹 세션 인증만 전달한다',
+  async (path, query, data) => {
+    const cookie = await login();
+    const target = 'myrealtrip/' + path;
+    const calls = jest.fn();
+    server.use(
+      http.get(api + '/api/' + target, ({ request }) => {
+        calls(
+          new URL(request.url).searchParams.toString(),
+          request.headers.get('authorization'),
+          request.headers.get('cookie'),
+        );
+        return HttpResponse.json({ status: 200, message: '조회 성공', data });
+      }),
+    );
+    expect((await GET(request(target))).status).toBe(401);
+    const search = new URLSearchParams(query);
+    search.set('userId', 'ignored');
+    const lookup = request(target + '?' + search, cookie);
+    lookup.headers.delete('origin');
+    lookup.headers.set('authorization', 'Bearer ignored');
+    const result = await GET(lookup);
+    expect(result.status).toBe(200);
+    expect(result.headers.get('cache-control')).toContain('no-store');
+    expect((await result.json()).data).toEqual(data);
+    expect(calls.mock.calls).toEqual([
+      [new URLSearchParams(query).toString(), 'Bearer access', null],
+    ]);
+  },
+);
+
+it.each([
+  [
+    'flights/link',
+    {
+      depAirportCd: 'ICN',
+      arrAirportCd: 'NRT',
+      depDate: '2027-03-01',
+      arrDate: '2027-03-03',
+      adult: 2,
+    },
+  ],
+  [
+    'links',
+    { targetUrl: 'https://experiences.myrealtrip.com/products/example' },
+  ],
+] as const)(
+  '마이리얼트립 %s 생성은 같은 출처의 인증된 JSON 요청만 허용한다',
+  async (path, input) => {
+    const cookie = await login();
+    const target = 'myrealtrip/' + path;
+    const body = JSON.stringify(input);
+    const calls = jest.fn();
+    const data = { url: 'https://myrealt.rip/example' };
+    server.use(
+      http.post(api + '/api/' + target, async ({ request }) => {
+        calls(await request.json(), request.headers.get('authorization'));
+        return HttpResponse.json({
+          status: 200,
+          message: '제휴 링크 생성 성공',
+          data,
+        });
+      }),
+    );
+    expect((await POST(request(target, '', 'POST', body))).status).toBe(401);
+    const submit = (headers?: Record<string, string>) =>
+      POST(request(target, cookie, 'POST', body, headers));
+    const foreign = await submit({ origin: 'https://other.test' });
+    const plain = await submit({ 'content-type': 'text/plain' });
+    expect(foreign.status).toBe(403);
+    expect(plain.status).toBe(415);
+    const result = await submit();
+    expect(result.status).toBe(200);
+    expect((await result.json()).data).toEqual(data);
+    expect(calls.mock.calls).toEqual([[input, 'Bearer access']]);
+  },
+);
+
+it('예약 API의 허용되지 않은 경로와 메서드를 차단하고 요청 제한 시 재시도 시간을 전달한다', async () => {
+  const cookie = await login();
+  expect((await GET(request('myrealtrip/links', cookie))).status).toBe(404);
+  const foreign = request('myrealtrip/airports?keyword=서울', cookie);
+  foreign.headers.set('origin', 'https://other.test');
+  expect((await GET(foreign)).status).toBe(403);
+  expect((await GET(request('myrealtrip/hotels/extra', cookie))).status).toBe(
+    404,
+  );
+  expect(
+    (await POST(request('myrealtrip/airports', cookie, 'POST', '{}'))).status,
+  ).toBe(404);
+  server.use(
+    http.get(api + '/api/myrealtrip/tickets', () =>
+      HttpResponse.json(
+        { status: 429, message: '요청 한도 초과', data: null },
+        { status: 429, headers: { 'Retry-After': '30' } },
+      ),
+    ),
+  );
+  const res = await GET(request('myrealtrip/tickets?keyword=서울', cookie));
+  expect(res.status).toBe(429);
+  expect(res.headers.get('retry-after')).toBe('30');
 });
 
 it('401 시 갱신 후 같은 생성 키로 한 번만 재시도하고 SSE 본문과 새 세션을 전달한다', async () => {

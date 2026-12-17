@@ -188,11 +188,18 @@ export function useSession(onExpired: () => void) {
 
 type AccountProps = {
   auth: ReturnType<typeof useSession>;
+  booking?: boolean;
   onClose: () => void;
   onSignOut: () => void;
   onLogin: () => void;
 };
-export function Account({ auth, onClose, onSignOut, onLogin }: AccountProps) {
+export function Account({
+  auth,
+  booking,
+  onClose,
+  onSignOut,
+  onLogin,
+}: AccountProps) {
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<'account' | 'logout-all' | 'withdraw'>(
     'account',
@@ -289,8 +296,9 @@ export function Account({ auth, onClose, onSignOut, onLogin }: AccountProps) {
       ) : (
         <>
           <p className='mt-3 mb-6 text-muted'>
-            로그인하면 내 취향에 맞는 코스를 만들고 앱에서도 이어서 볼 수
-            있어요.
+            {booking
+              ? '로그인하면 항공권, 호텔, 티켓을 검색하고 마이리얼트립에서 예약할 수 있어요.'
+              : '로그인하면 내 취향에 맞는 코스를 만들고 앱에서도 이어서 볼 수 있어요.'}
           </p>
           {auth.failed ? (
             <button
@@ -307,7 +315,11 @@ export function Account({ auth, onClose, onSignOut, onLogin }: AccountProps) {
                 <a
                   key={provider}
                   className='plan-secondary'
-                  href={'/api/session/' + provider}
+                  href={
+                    '/api/session/' +
+                    provider +
+                    (booking ? '?from=booking' : '')
+                  }
                   onClick={onLogin}>
                   {provider === 'google' ? (
                     <>
