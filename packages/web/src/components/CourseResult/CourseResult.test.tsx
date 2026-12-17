@@ -17,6 +17,7 @@ const copy = jest.fn();
 beforeAll(() => {
   Object.assign(globalThis, {
     window: dom.window,
+    self: dom.window,
     document: dom.window.document,
     HTMLImageElement: dom.window.HTMLImageElement,
   });
@@ -130,7 +131,43 @@ it('정적 지도 오류에도 지도 링크와 일정을 유지하고 없는 �
   expect(ui.queryByRole('button', { name: '현지 통화로 보기' })).toBeNull();
 });
 
-it('예시에서는 기간과 여행지 선택 동작만 제공하고 임시 날짜나 공유는 표시하지 않는다', () => {
+it('총 예상 경비 아래의 예약 링크에 코스의 여행지, 공항과 실제 일정을 담는다', () => {
+  const arrival = stop('나리타 국제공항', 1);
+  arrival.place.category = 'AIRPORT';
+  const [first, second] = course.itinerary.days;
+  const ui = render(
+    <CourseResult
+      course={{
+        ...course,
+        itinerary: { days: [{ ...first, stops: [arrival] }, second] },
+      }}
+      onBack={jest.fn()}
+    />,
+  );
+  const budget = ui.getByText('총 예상 경비');
+  for (const [name, type] of [
+    ['항공권 예약', 'flight'],
+    ['호텔 예약', 'hotel'],
+    ['투어·티켓 예약', 'ticket'],
+  ]) {
+    const link = ui.getByRole('link', { name });
+    expect(budget.compareDocumentPosition(link)).toBe(
+      dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    const url = new URL(link.getAttribute('href')!, origin);
+    expect(url.pathname).toBe('/booking');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      type,
+      city: '도쿄',
+      country: '일본',
+      start: course.startDate,
+      end: '2027-02-02',
+      airport: arrival.place.placeName,
+    });
+  }
+});
+
+it('예시에서는 임시 날짜와 공유를 숨기고 예약 시 여행지만 전달한다', () => {
   const onUseDestination = jest.fn();
   const ui = render(
     <CourseResult
@@ -147,6 +184,11 @@ it('예시에서는 기간과 여행지 선택 동작만 제공하고 임시 날
   );
   expect(ui.getByText('1박 2일')).toBeTruthy();
   expect(ui.queryByText(/2027/)).toBeNull();
+  const hotel = ui.getByRole('link', { name: '호텔 예약' });
+  const params = new URL(hotel.getAttribute('href')!, origin).searchParams;
+  expect(params.get('city')).toBe(course.destinationCity);
+  expect(params.has('start')).toBe(false);
+  expect(params.has('end')).toBe(false);
   expect(ui.queryByRole('button', { name: /공유/ })).toBeNull();
   fireEvent.click(ui.getByRole('button', { name: '이 여행지로 코스 만들기' }));
   expect(onUseDestination).toHaveBeenCalledTimes(1);

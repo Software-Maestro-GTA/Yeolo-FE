@@ -6,6 +6,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import Image from 'next/image';
 import { Header } from '@/components/Header';
+import { BookingShortcuts } from '@/components/Booking/BookingShortcuts';
 import { CourseResult } from '@/components/CourseResult';
 import { useCourses } from './useCourses';
 import { TripFields } from './TripFields';
@@ -379,6 +380,15 @@ export function Planner() {
               </div>
             </div>
             {alert}
+            <BookingShortcuts
+              variant='home'
+              context={{
+                keyword: draft.destination?.city,
+                country: draft.destination?.country,
+                startDate: draft.start,
+                endDate: draft.end,
+              }}
+            />
             {user && showSaved(false)}
             <Suggestions select={(id) => navigate('example/' + id)} />
           </>

@@ -27,6 +27,31 @@ it('첫 화면에서 로그인 전에도 여행 조건을 고르고 추천 코�
   ).toBeInTheDocument();
 });
 
+it('홈에서 예약 종류를 바로 고르고 선택한 여행지를 예약 화면으로 전달한다', () => {
+  render(<HomePage />);
+  const kinds = [
+    ['항공권 예약', 'flight'],
+    ['호텔 예약', 'hotel'],
+    ['투어·티켓 예약', 'ticket'],
+  ];
+  for (const [name, type] of kinds) {
+    expect(screen.getByRole('link', { name })).toHaveAttribute(
+      'href',
+      '/booking?type=' + type,
+    );
+  }
+  fireEvent.click(screen.getByRole('button', { name: '도쿄' }));
+  for (const [name, type] of kinds) {
+    const link = screen.getByRole('link', { name });
+    const url = new URL(link.getAttribute('href')!, window.location.origin);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      type,
+      country: '일본',
+      city: '도쿄',
+    });
+  }
+});
+
 it.each(['교토', '파리', '제주', '바르셀로나', '방콕'])(
   '%s 추천 코스에서 생성된 경비와 일차별 추천 이유, 지도 링크를 확인하고 여행지를 적용한다',
   async (city) => {

@@ -6,7 +6,8 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import type { CourseDetail } from '@yeolo/common';
+import { courseBookingContext, type CourseDetail } from '@yeolo/common';
+import { BookingShortcuts } from '@/components/Booking/BookingShortcuts';
 import { ArrowRightIcon, MiniMapPinIcon } from '@/components/Icons';
 import { DayMap } from './DayMap';
 import { ShareCourse } from './ShareCourse';
@@ -89,6 +90,7 @@ function Itinerary({
     ? [...day.stops].sort((a, b) => a.sequence - b.sequence)
     : [];
   const endDate = days[days.length - 1]?.date;
+  const booking = courseBookingContext(course, 'flight');
 
   return (
     <div className='grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-8 lg:gap-12'>
@@ -141,6 +143,14 @@ function Itinerary({
           />
         )}
         <Budget course={course} />
+        <BookingShortcuts
+          variant='course'
+          context={
+            preview
+              ? { ...booking, startDate: undefined, endDate: undefined }
+              : booking
+          }
+        />
         {course.recommendationReason && (
           <p className='flex items-start gap-2 text-sm leading-relaxed text-muted'>
             <Image
