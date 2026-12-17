@@ -24,6 +24,7 @@ describe('Header Component', () => {
     render(<Header />);
     expect(screen.getByText('코스 만들기')).toHaveAttribute('href', '/');
     expect(screen.getByText('내 코스')).toHaveAttribute('href', '/#my-courses');
+    expect(screen.getByText('여행 예약')).toHaveAttribute('href', '/booking');
     expect(screen.getByText('여로 소개')).toHaveAttribute('href', '/about');
   });
 

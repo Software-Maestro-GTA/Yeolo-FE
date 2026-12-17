@@ -10,7 +10,7 @@ import { MenuIcon, CloseIcon } from '@/components/Icons';
 
 export interface HeaderProps {
   className?: string;
-  active?: 'home' | 'library' | 'about';
+  active?: 'home' | 'library' | 'about' | 'booking';
   onAccount?: () => void;
   signedIn?: boolean;
   onHome?: () => void;
@@ -39,6 +39,7 @@ export function Header({
       current: active === 'library',
       action: onLibrary,
     },
+    { label: '여행 예약', href: '/booking', current: active === 'booking' },
     { label: '여로 소개', href: '/about', current: active === 'about' },
   ];
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
