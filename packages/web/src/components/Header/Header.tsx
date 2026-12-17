@@ -6,19 +6,41 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { MenuIcon, CloseIcon, ArrowRightIcon } from '@/components/Icons';
+import { MenuIcon, CloseIcon } from '@/components/Icons';
 
 export interface HeaderProps {
   className?: string;
+  active?: 'home' | 'library' | 'about';
+  onAccount?: () => void;
+  signedIn?: boolean;
+  onHome?: () => void;
+  onLibrary?: () => void;
 }
-const menuItems = [
-  { label: '주요 기능', href: '/#features' },
-  { label: '이용 방법', href: '/#how-it-works' },
-  { label: '여행의 발견', href: '/#destinations' },
-];
 
-/** 모든 화면의 첫 영역에서 앱 다운로드와 주요 섹션 탐색을 제공합니다. */
-export function Header({ className = '' }: HeaderProps) {
+/** 코스, 앱 소개와 계정 메뉴를 데스크톱과 모바일에서 함께 사용합니다. */
+export function Header({
+  className = '',
+  active,
+  onAccount,
+  signedIn,
+  onHome,
+  onLibrary,
+}: HeaderProps) {
+  const menuItems = [
+    {
+      label: '코스 만들기',
+      href: '/',
+      current: active === 'home',
+      action: onHome,
+    },
+    {
+      label: '내 코스',
+      href: '/#my-courses',
+      current: active === 'library',
+      action: onLibrary,
+    },
+    { label: '여로 소개', href: '/about', current: active === 'about' },
+  ];
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -33,10 +55,39 @@ export function Header({ className = '' }: HeaderProps) {
     return () => document.removeEventListener('keydown', closeOnEscape);
   }, [isMobileMenuOpen]);
 
+  // 안내 문서와 초대장에서는 다른 메뉴의 화면을 미리 내려받지 않습니다.
+  const prefetch = active ? null : false;
+  const links = menuItems.map(({ label, href, current, action }) => (
+    <Link
+      key={href}
+      href={href}
+      prefetch={prefetch}
+      aria-current={current ? 'page' : undefined}
+      onNavigate={(event) => {
+        setIsMobileMenuOpen(false);
+        if (action) {
+          event.preventDefault();
+          action();
+        }
+      }}>
+      {label}
+    </Link>
+  ));
   return (
     <header className={`site-header ${className}`}>
       <div className='site-container header-inner'>
-        <Link href='/' aria-label='여로 홈페이지' className='brand-link'>
+        <Link
+          href='/'
+          prefetch={prefetch}
+          aria-label='여로 홈페이지'
+          className='brand-link'
+          onNavigate={(event) => {
+            setIsMobileMenuOpen(false);
+            if (onHome) {
+              event.preventDefault();
+              onHome();
+            }
+          }}>
           <Image
             src='/branding/yeolo-logo.svg'
             alt='여로 (Yeolo)'
@@ -47,17 +98,51 @@ export function Header({ className = '' }: HeaderProps) {
           />
         </Link>
         <nav aria-label='주요 메뉴' className='desktop-nav'>
-          {menuItems.map((item) => (
-            <Link key={item.href} href={item.href}>
-              {item.label}
-            </Link>
-          ))}
+          {links}
         </nav>
         <div className='header-actions'>
-          <Link href='/download' className='header-download'>
+          <Link
+            href='/download'
+            className='header-download'
+            prefetch={prefetch}>
+            <svg
+              viewBox='0 0 24 24'
+              width='18'
+              height='18'
+              fill='none'
+              stroke='currentColor'
+              strokeWidth='1.8'
+              aria-hidden='true'>
+              <rect x='5.5' y='2' width='13' height='20' rx='3' />
+              <path strokeLinecap='round' d='M11 18.5h2' />
+            </svg>
             앱 다운로드
-            <ArrowRightIcon size={16} aria-hidden='true' />
           </Link>
+          {onAccount && (
+            <button
+              type='button'
+              className='header-account'
+              onClick={() => {
+                setIsMobileMenuOpen(false);
+                onAccount();
+              }}>
+              <svg
+                viewBox='0 0 24 24'
+                width='18'
+                height='18'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='1.8'
+                aria-hidden='true'>
+                <circle cx='12' cy='7.5' r='4' />
+                <path
+                  strokeLinecap='round'
+                  d='M4.5 21v-2a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v2'
+                />
+              </svg>
+              {signedIn ? '내 계정' : '로그인'}
+            </button>
+          )}
           <button
             ref={toggleRef}
             type='button'
@@ -76,21 +161,9 @@ export function Header({ className = '' }: HeaderProps) {
       </div>
       {isMobileMenuOpen && (
         <nav id='mobile-menu' aria-label='모바일 메뉴' className='mobile-nav'>
-          {menuItems.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setIsMobileMenuOpen(false)}>
-              {item.label}
-            </Link>
-          ))}
+          {links}
         </nav>
       )}
-      <div
-        role='status'
-        className='header-notice bg-red-600 px-4 py-2 text-center text-xs font-semibold text-white sm:text-sm'>
-        정비 후 재오픈 예정입니다.
-      </div>
     </header>
   );
 }

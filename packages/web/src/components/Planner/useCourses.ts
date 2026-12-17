@@ -1,0 +1,341 @@
+/**
+ * @file useCourses.ts
+ * @description 현재 웹 세션의 코스 목록, 생성 스트림 재연결과 상세 조회를 관리합니다.
+ */
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  ApiError,
+  CourseStreamError,
+  JobAlreadyRunningError,
+  JobStreamTerminalError,
+  createCourseStreamApi,
+  getCourseDetailApi,
+  getCourseListApi,
+  reconnectCourseGenerationStream,
+  useCourseStore,
+  type CourseCreateRequest,
+  type CourseDetail,
+  type CourseSummary,
+  type CourseStreamCallbacks,
+} from '@yeolo/common';
+
+// The same-origin route handler supplies the actual bearer token from HttpOnly cookies.
+const SESSION = 'web-session';
+
+function readJob(key: string) {
+  try {
+    const id = window.sessionStorage.getItem(key);
+    return id && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
+      ? id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJob(key: string, jobId: string | null) {
+  try {
+    if (jobId) window.sessionStorage.setItem(key, jobId);
+    else window.sessionStorage.removeItem(key);
+  } catch {
+    // Browsers can deny storage. The active tab retains its own in-memory ID.
+  }
+}
+
+function canReconnect(error: unknown) {
+  return (
+    error instanceof CourseStreamError ||
+    (error instanceof ApiError &&
+      !(error instanceof JobStreamTerminalError) &&
+      (error.status === 408 || error.status >= 500))
+  );
+}
+
+// Only a user submission can start a POST. Reopening an existing job always uses GET.
+async function streamCourse(
+  payload: CourseCreateRequest | undefined,
+  pendingId: string | null,
+  remember: (jobId: string) => void,
+  callbacks: CourseStreamCallbacks,
+  signal: AbortSignal,
+) {
+  const origin = window.location.origin;
+  let jobId = pendingId;
+  let existing = Boolean(jobId && payload);
+  let message = '기존 코스에 다시 연결하고 있어요.';
+  if (payload && !jobId) {
+    jobId = crypto.randomUUID();
+    remember(jobId);
+    try {
+      return await createCourseStreamApi(origin, SESSION, payload, callbacks, {
+        signal,
+        jobId,
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (error instanceof JobAlreadyRunningError) {
+        jobId = error.jobId;
+        remember(jobId);
+        existing = true;
+        message = error.progress?.message || message;
+      } else if (!canReconnect(error)) throw error;
+    }
+  }
+  if (!jobId) throw new Error('진행 중인 코스가 없어요.');
+  const notice = existing
+    ? '새 조건을 적용하지 않고 진행 중인 코스를 이어서 보여드려요. '
+    : '';
+  callbacks.onProgress?.({ step: 'RECONNECTING', message: notice + message });
+  try {
+    return await reconnectCourseGenerationStream(
+      origin,
+      SESSION,
+      jobId,
+      {
+        ...callbacks,
+        onProgress: (event) =>
+          callbacks.onProgress?.({ ...event, message: notice + event.message }),
+      },
+      { signal },
+    );
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      error.status === 404 &&
+      !(error instanceof JobStreamTerminalError)
+    ) {
+      throw new ExpiredJob(404, error.message);
+    }
+    throw error;
+  }
+}
+
+// A 404 before subscription means the job expired. An SSE error may instead require onboarding.
+class ExpiredJob extends ApiError {}
+
+/**
+ * @param userId 로그인한 계정. 비로그인 시 네트워크 요청을 시작하지 않습니다.
+ * @param onUnauthorized 웹 세션이 만료됐을 때 실행할 처리기.
+ * @returns 목록, 코스 생성 및 상세 조회 상태와 사용자 동작별 콜백.
+ */
+export function useCourses(userId: string | null, onUnauthorized: () => void) {
+  const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const [needsPreference, setNeedsPreference] = useState(false);
+  const [canResume, setCanResume] = useState(false);
+  const listRequest = useRef(0);
+  const detailRequest = useRef(0);
+  const stream = useRef<AbortController | null>(null);
+  const pending = useRef<string | null>(null);
+  const previousJobKey = useRef<string | null>(null);
+  const jobKey = 'yeolo.course.job.' + userId;
+  const unauthorized = useRef(onUnauthorized);
+  useEffect(() => {
+    unauthorized.current = onUnauthorized;
+  }, [onUnauthorized]);
+
+  const state = useSyncExternalStore(
+    useCourseStore.subscribe,
+    useCourseStore.getState,
+    useCourseStore.getInitialState,
+  );
+
+  const refreshList = useCallback(async () => {
+    if (!userId) return;
+    const request = ++listRequest.current;
+    setLoadingList(true);
+    setListError(null);
+    try {
+      const data = await getCourseListApi(window.location.origin, SESSION);
+      if (request === listRequest.current) setCourses(data);
+    } catch (error) {
+      if (request !== listRequest.current) return;
+      if (error instanceof ApiError && error.status === 401)
+        unauthorized.current();
+      setListError('코스 목록을 불러오지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      if (request === listRequest.current) setLoadingList(false);
+    }
+  }, [userId]);
+
+  const openCourse = useCallback(
+    async (id: string) => {
+      if (!userId || stream.current) return;
+      const request = ++detailRequest.current;
+      setCourse(null);
+      setDetailError(null);
+      setNeedsPreference(false);
+      setLoadingDetail(true);
+      useCourseStore.getState().resetCourseState();
+      try {
+        if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+          throw new ApiError(400, '올바른 코스 주소가 아니에요.');
+        }
+        const data = await getCourseDetailApi(
+          window.location.origin,
+          SESSION,
+          id,
+        );
+        if (request === detailRequest.current) setCourse(data);
+      } catch (error) {
+        if (request !== detailRequest.current) return;
+        if (error instanceof ApiError && error.status === 401)
+          unauthorized.current();
+        setDetailError({
+          id,
+          message:
+            error instanceof ApiError && error.status < 500
+              ? error.message
+              : '여행 코스를 불러오지 못했어요. 다시 시도해 주세요.',
+        });
+      } finally {
+        if (request === detailRequest.current) setLoadingDetail(false);
+      }
+    },
+    [userId],
+  );
+
+  const clearCourse = useCallback(() => {
+    detailRequest.current++;
+    stream.current?.abort();
+    stream.current = null;
+    useCourseStore.getState().resetCourseState();
+    setCourse(null);
+    setLoadingDetail(false);
+    setDetailError(null);
+    setNeedsPreference(false);
+    setCanResume(Boolean(pending.current));
+  }, []);
+
+  const run = useCallback(
+    async (payload?: CourseCreateRequest) => {
+      if (!userId || stream.current || (!payload && !pending.current)) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      stream.current = controller;
+      detailRequest.current++;
+      setCourse(null);
+      setDetailError(null);
+      setNeedsPreference(false);
+      setLoadingDetail(false);
+      setCanResume(false);
+
+      const remember = (id: string | null) => {
+        if (signal.aborted) return;
+        pending.current = id;
+        writeJob(jobKey, id);
+      };
+
+      const id = await useCourseStore
+        .getState()
+        .resumeCourse(async (callbacks) => {
+          try {
+            return await streamCourse(
+              payload,
+              pending.current,
+              remember,
+              callbacks,
+              signal,
+            );
+          } catch (error) {
+            if (signal.aborted) throw error;
+            if (canReconnect(error)) {
+              throw new ApiError(
+                503,
+                '연결이 끊어졌어요. 진행 중인 코스에 다시 연결해 주세요.',
+              );
+            }
+            if (
+              error instanceof ApiError &&
+              error.status === 404 &&
+              !(error instanceof ExpiredJob)
+            ) {
+              setNeedsPreference(true);
+            }
+            if (!(
+              error instanceof ApiError &&
+              error.status === 401 &&
+              !payload
+            ))
+              remember(null);
+            throw error;
+          }
+        }, signal);
+      if (signal.aborted) return;
+      stream.current = null;
+      if (!id) {
+        setCanResume(Boolean(pending.current));
+        if (useCourseStore.getState().errorCode === 401) unauthorized.current();
+        return;
+      }
+      remember(null);
+      void refreshList();
+      void openCourse(id);
+    },
+    [jobKey, openCourse, refreshList, userId],
+  );
+
+  const resumeCourse = useCallback(() => void run(), [run]);
+  const createCourse = useCallback(
+    (payload: CourseCreateRequest) => void run(payload),
+    [run],
+  );
+
+  useEffect(() => {
+    // 단순 새로고침은 작업을 이어가되 세션 종료 시에는 이 계정의 키를 삭제합니다.
+    if (previousJobKey.current && previousJobKey.current !== jobKey)
+      writeJob(previousJobKey.current, null);
+    previousJobKey.current = userId ? jobKey : null;
+    pending.current = userId ? readJob(jobKey) : null;
+    setCourses([]);
+    setLoadingList(false);
+    setListError(null);
+    clearCourse();
+    if (userId) {
+      void refreshList();
+      resumeCourse();
+    }
+    return () => {
+      listRequest.current++;
+      detailRequest.current++;
+      stream.current?.abort();
+      stream.current = null;
+      useCourseStore.getState().resetCourseState();
+    };
+  }, [clearCourse, jobKey, refreshList, resumeCourse, userId]);
+
+  return {
+    courses,
+    loadingList,
+    listError,
+    refreshList,
+    course,
+    loadingDetail,
+    openCourse,
+    clearCourse,
+    generating: state.isGenerating,
+    progress: state.progressMessage ?? '',
+    error: detailError?.message ?? state.error,
+    failedCourseId: detailError?.id ?? null,
+    needsPreference,
+    errorCode: state.errorCode,
+    createCourse,
+    canResume,
+    resumeCourse,
+  };
+}

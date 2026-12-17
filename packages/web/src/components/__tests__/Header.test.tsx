@@ -22,15 +22,9 @@ describe('Header Component', () => {
 
   it('renders navigation links', () => {
     render(<Header />);
-    expect(screen.getByText('주요 기능')).toHaveAttribute('href', '/#features');
-    expect(screen.getByText('이용 방법')).toHaveAttribute(
-      'href',
-      '/#how-it-works',
-    );
-    expect(screen.getByText('여행의 발견')).toHaveAttribute(
-      'href',
-      '/#destinations',
-    );
+    expect(screen.getByText('코스 만들기')).toHaveAttribute('href', '/');
+    expect(screen.getByText('내 코스')).toHaveAttribute('href', '/#my-courses');
+    expect(screen.getByText('여로 소개')).toHaveAttribute('href', '/about');
   });
 
   it('provides one device-aware download link without opening the menu', () => {
@@ -65,11 +59,11 @@ describe('Header Component', () => {
 
     // Click to open
     fireEvent.click(toggleButton);
-    const mobileLinks = screen.getAllByText('주요 기능');
+    const mobileLinks = screen.getAllByText('코스 만들기');
     expect(mobileLinks.length).toBe(2); // 1 desktop + 1 mobile dropdown
 
     // Click again to close
     fireEvent.click(toggleButton);
-    expect(screen.getAllByText('주요 기능').length).toBe(1);
+    expect(screen.getAllByText('코스 만들기').length).toBe(1);
   });
 });
