@@ -20,6 +20,7 @@ import { CourseCreateScreen } from '../src/screens/CourseCreateScreen';
 import { CourseGeneratingScreen } from '../src/screens/CourseGeneratingScreen';
 import { COURSE_POPULAR_DESTINATIONS } from '../src/constants/courseUiStrings';
 import { getTasteProfileQueryKey } from '../src/hooks/queries/useTasteProfileQuery';
+import { DESTINATION_FAVORITES_STORAGE_KEY } from '../src/hooks/useDestinationFavorites';
 
 import { useCourseStore } from '@yeolo/common';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -416,6 +417,60 @@ describe('CourseCreateScreen (UI v3 & API-LOC-1~3 / API-COURSE-1)', () => {
     },
   );
 
+  it('저장된 취향이 다른 국가의 도시를 추천하면 재선택을 안내하고 생성을 막는다', async () => {
+    const onSubmit = jest.fn();
+    const ui = await render(
+      <CourseCreateScreen
+        onSubmit={onSubmit}
+        recommendedDestination={{ countryName: '일본', cityName: '서울' }}
+      />,
+    );
+    await fireEvent.press(ui.getByTestId('recommended-destination-일본-서울'));
+    const notice =
+      '현재 지원하지 않는 여행지예요. 국가와 도시를 다시 선택해 주세요.';
+    expect(await ui.findByText(notice)).toBeTruthy();
+    const dates = nextMonthDates();
+    await fireEvent.press(ui.getByTestId('open-date-sheet'));
+    await fireEvent.press(await ui.findByTestId(`calendar-day-${dates.start}`));
+    await fireEvent.press(await ui.findByTestId(`calendar-day-${dates.end}`));
+    await fireEvent.press(ui.getByTestId('confirm-travel-dates'));
+    expect(ui.getByTestId('submit-course-btn')).toBeDisabled();
+    await fireEvent.press(ui.getByTestId('submit-course-btn'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    await fireEvent.press(ui.getByTestId('open-destination-sheet'));
+    await layoutDestinationCountries();
+    await fireEvent.press(await ui.findByTestId('destination-city-도쿄'));
+    expect(ui.queryByText(notice)).toBeNull();
+    expect(ui.getByTestId('submit-course-btn')).toBeEnabled();
+  });
+
+  it('이전 즐겨찾기의 국가가 404이면 다른 국가로 바꾸지 않고 재선택을 안내한다', async () => {
+    jest.mocked(commonApi.fetchCitiesApi).mockRestore();
+    server.use(
+      http.get('*/api/locations/cities', () =>
+        HttpResponse.json(
+          { status: 404, message: '해당 국가를 찾을 수 없습니다.', data: null },
+          { status: 404 },
+        ),
+      ),
+    );
+    await AsyncStorage.setItem(
+      DESTINATION_FAVORITES_STORAGE_KEY,
+      JSON.stringify([{ country: '대만', city: '타이베이' }]),
+    );
+    try {
+      const ui = await render(<CourseCreateScreen />);
+      await fireEvent.press(ui.getByTestId('open-destination-sheet'));
+      await layoutDestinationCountries();
+      await fireEvent.press(await revealDestinationCountry('__favorites__'));
+      await fireEvent.press(await ui.findByTestId('destination-city-타이베이'));
+      expect(await ui.findByText(/현재 지원하지 않는 여행지/)).toBeTruthy();
+      expect(ui.getByText('대만  |  타이베이')).toBeTruthy();
+    } finally {
+      await AsyncStorage.removeItem(DESTINATION_FAVORITES_STORAGE_KEY);
+    }
+  });
+
   it('화면에 새로 진입하면 인기 여행지에서 추천을 다시 뽑는다', async () => {
     const random = jest.spyOn(Math, 'random').mockReturnValue(0.999999);
     const firstScreen = await render(<CourseCreateScreen />);
@@ -573,7 +628,7 @@ describe('CourseCreateScreen (UI v3 & API-LOC-1~3 / API-COURSE-1)', () => {
     ).toEqual([
       'destination-city-교토',
       'destination-city-나고야',
-      'destination-city-나트랑',
+      'destination-city-냐짱',
       'destination-city-뉴욕',
       'destination-city-다낭',
     ]);

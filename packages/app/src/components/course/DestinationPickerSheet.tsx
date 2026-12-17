@@ -46,6 +46,7 @@ interface DestinationPickerSheetProps {
   visible: boolean;
   onClose: () => void;
   onSelect: (country: string, city: string) => void;
+  onSelectFavorite?: (country: string, city: string) => void;
   initialCountry?: string;
 }
 
@@ -108,6 +109,7 @@ export function DestinationPickerSheet({
   visible,
   onClose,
   onSelect,
+  onSelectFavorite = onSelect,
   initialCountry = '',
 }: DestinationPickerSheetProps) {
   const insets = useSafeAreaInsets();
@@ -226,7 +228,8 @@ export function DestinationPickerSheet({
   });
   const select = (destination: { country: string; city: string }) => {
     Keyboard.dismiss();
-    onSelect(destination.country, destination.city);
+    const choose = showingFavorites ? onSelectFavorite : onSelect;
+    choose(destination.country, destination.city);
     onClose();
   };
   const scrollToInitial = (initial: string) => {

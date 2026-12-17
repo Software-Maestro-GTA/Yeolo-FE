@@ -286,6 +286,16 @@ export const CourseCreateScreen: React.FC<CourseCreateScreenProps> = ({
                       {destinationLabel}
                     </Text>
                   </Pressable>
+                  {form.checkingDestination && (
+                    <ActivityIndicator color={palette.primary} />
+                  )}
+                  {form.destinationUnavailable && (
+                    <Text
+                      accessibilityRole='alert'
+                      style={styles.destinationWarning}>
+                      {COURSE_UI.DESTINATION_UNAVAILABLE}
+                    </Text>
+                  )}
                   <View testID='recommended-destinations'>
                     <Text style={styles.recommendedLabel}>
                       {COURSE_UI.RECOMMENDED}
@@ -393,8 +403,11 @@ export const CourseCreateScreen: React.FC<CourseCreateScreenProps> = ({
       <DestinationPickerSheet
         visible={destinationOpen}
         onClose={() => setDestinationOpen(false)}
-        initialCountry={form.destinationCountry}
-        onSelect={form.handleSelectPopularDestination}
+        initialCountry={
+          form.destinationUnavailable ? '' : form.destinationCountry
+        }
+        onSelect={form.handleSelectListedDestination}
+        onSelectFavorite={form.handleSelectPopularDestination}
       />
       <TravelDateSheet
         visible={dateOpen}
@@ -507,6 +520,7 @@ const styles = StyleSheet.create({
     color: palette.deepNavy,
     letterSpacing: -0.48,
   },
+  destinationWarning: { fontSize: 14, lineHeight: 20, color: palette.red700 },
   placeholder: {
     color: palette.mutedText,
     fontWeight: '500',

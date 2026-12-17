@@ -3,8 +3,10 @@
  * @description Custom hook for managing travel course creation form inputs, location search/selection (API-LOC-1~3), numeric budget and validated travel dates (API-COURSE-1).
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import type { CourseCreateRequest, CountryItem, CityItem } from '@yeolo/common';
 import {
+  ApiError,
   DATE_REGEX,
   formatYYYYMMDD,
   calculateTotalDays,
@@ -13,6 +15,7 @@ import {
   searchLocationsApi,
 } from '@yeolo/common';
 import { APP_CONFIG } from '../constants';
+import { COURSE_POPULAR_DESTINATIONS } from '../constants/courseUiStrings';
 
 export interface CountrySuggestionItem {
   countryId?: string;
@@ -28,17 +31,32 @@ export interface CitySuggestionItem {
   countryNameKo?: string;
 }
 
-const POPULAR_DESTINATIONS = [
-  { flag: '🇯🇵', country: '일본', city: '도쿄' },
-  { flag: '🇹🇭', country: '태국', city: '방콕' },
-  { flag: '🇫🇷', country: '프랑스', city: '파리' },
-  { flag: '🇻🇳', country: '베트남', city: '다낭' },
-  { flag: '🇪🇸', country: '스페인', city: '바르셀로나' },
-  { flag: '🇮🇹', country: '이탈리아', city: '로마' },
-  { flag: '🇰🇷', country: '대한민국', city: '제주' },
-  { flag: '🇵🇹', country: '포르투갈', city: '리스본' },
-];
+function cityKey(city: string) {
+  return city
+    .normalize('NFD')
+    .replace(/\p{Mn}/gu, '')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .toLowerCase();
+}
 
+// 저장 당시와 표시 언어가 다르면 한글·영문을 모두 조회하는 BE에 최종 확인을 맡긴다.
+function cityMissing(city: string, cities: CityItem[]) {
+  if (!cities.length) return true;
+  const key = cityKey(city);
+  const korean = /[가-힣]/.test(key);
+  const sameLanguage = cities.some(
+    ({ cityName }) => /[가-힣]/.test(cityName) === korean,
+  );
+  return (
+    sameLanguage && !cities.some(({ cityName }) => cityKey(cityName) === key)
+  );
+}
+
+/**
+ * @param onSubmit 확인된 여행지와 날짜, 예산을 전달받을 함수.
+ * @returns 여행 조건 입력·선택 상태와 생성 가능 여부, 제출 함수.
+ */
 export function useCourseCreateForm(
   onSubmit?: (data: CourseCreateRequest) => void,
 ) {
@@ -46,10 +64,11 @@ export function useCourseCreateForm(
   const [destinationCity, setDestinationCityState] = useState('');
 
   const [validatedCountry, setValidatedCountry] = useState<string | null>(null);
-  const [validatedCity, setValidatedCity] = useState<string | null>(null);
-  const [validatedCityCountry, setValidatedCityCountry] = useState<
-    string | null
-  >(null);
+  const [selection, setSelection] = useState<{
+    country: string;
+    city: string;
+    needsCheck: boolean;
+  } | null>(null);
 
   const [countrySuggestions, setCountrySuggestions] = useState<
     CountrySuggestionItem[]
@@ -115,8 +134,7 @@ export function useCourseCreateForm(
       setValidatedCountry(null);
     }
     setDestinationCityState('');
-    setValidatedCity(null);
-    setValidatedCityCountry(null);
+    setSelection(null);
     setShowCountryDropdown(true);
     setShowCityDropdown(false);
   };
@@ -124,9 +142,7 @@ export function useCourseCreateForm(
   const setDestinationCity = (text: string) => {
     setDestinationCityState(text);
     setCitySuggestions([]);
-    if (validatedCity !== text) {
-      setValidatedCity(null);
-    }
+    setSelection(null);
     setShowCityDropdown(true);
     setShowCountryDropdown(false);
   };
@@ -134,7 +150,7 @@ export function useCourseCreateForm(
   const locationRequest = useRef<AbortController | null>(null);
   useEffect(() => {
     return () => locationRequest.current?.abort();
-  }, [destinationCountry, destinationCity, validatedCountry, validatedCity]);
+  }, [destinationCountry, destinationCity, validatedCountry, selection]);
 
   const searchDestination = async (field: 'country' | 'city') => {
     const country = destinationCountry.trim();
@@ -180,35 +196,36 @@ export function useCourseCreateForm(
     setDestinationCountryState(country.countryNameKo);
     setValidatedCountry(country.countryNameKo);
     setDestinationCityState('');
-    setValidatedCity(null);
-    setValidatedCityCountry(null);
+    setSelection(null);
     setCountrySuggestions([]);
     setShowCountryDropdown(false);
     void loadCitiesForCountry(country.countryNameKo);
   };
 
-  const handleSelectCity = (city: CitySuggestionItem) => {
-    setDestinationCityState(city.cityNameKo);
-    setValidatedCity(city.cityNameKo);
-    if (city.countryNameKo) {
-      setValidatedCityCountry(city.countryNameKo);
-      setDestinationCountryState(city.countryNameKo);
-      setValidatedCountry(city.countryNameKo);
-    } else {
-      setValidatedCityCountry(destinationCountry.trim());
-    }
-    setCitySuggestions([]);
-    setShowCityDropdown(false);
-  };
-
-  const handleSelectPopularDestination = (country: string, city: string) => {
+  const handleSelectListedDestination = (
+    country: string,
+    city: string,
+    needsCheck = false,
+  ) => {
     setDestinationCountryState(country);
     setValidatedCountry(country);
     setDestinationCityState(city);
-    setValidatedCity(city);
-    setValidatedCityCountry(country);
+    setSelection({ country, city, needsCheck });
+    setCitySuggestions([]);
     setShowCountryDropdown(false);
     setShowCityDropdown(false);
+  };
+
+  const handleSelectCity = (city: CitySuggestionItem) => {
+    const country = city.countryNameKo || city.countryName || validatedCountry;
+    if (country) handleSelectListedDestination(country, city.cityNameKo);
+  };
+
+  const handleSelectPopularDestination = (country: string, city: string) => {
+    const listed = COURSE_POPULAR_DESTINATIONS.some(
+      (d) => d.country === country && d.city === city,
+    );
+    handleSelectListedDestination(country, city, !listed);
   };
 
   const handleStartDateChange = (text: string) => {
@@ -219,39 +236,32 @@ export function useCourseCreateForm(
     setEndDate(formatYYYYMMDD(text));
   };
 
-  const isCountryValid =
+  // 저장된 즐겨찾기와 취향 추천은 현재 목록에 없을 수 있다. 서버에서 직접 고른 쌍은 재조회하지 않는다.
+  const savedCountry = selection?.needsCheck ? selection.country : null;
+  const savedCities = useQuery({
+    queryKey: ['destination-cities', apiUrl, savedCountry],
+    queryFn: savedCountry
+      ? () => fetchCitiesApi(apiUrl, savedCountry)
+      : skipToken,
+    staleTime: APP_CONFIG.QUERY_STALE_TIME,
+    retry: false,
+  });
+  const cities = savedCities.data?.data.cities;
+  const unknownCountry =
+    savedCities.error instanceof ApiError &&
+    [400, 404].includes(savedCities.error.status);
+  const destinationUnavailable = Boolean(
+    savedCountry &&
+    (unknownCountry || (cities && cityMissing(destinationCity, cities))),
+  );
+  const checkingDestination = Boolean(savedCountry && savedCities.isPending);
+  const isDestinationValid =
     destinationCountry.trim().length > 0 &&
-    (validatedCountry === destinationCountry.trim() ||
-      POPULAR_DESTINATIONS.some(
-        (d) => d.country === destinationCountry.trim(),
-      ) ||
-      countrySuggestions.some(
-        (c) => c.countryNameKo === destinationCountry.trim(),
-      ) ||
-      availableCountries.some(
-        (c) => c.countryName === destinationCountry.trim(),
-      ));
-
-  const isKnownMismatchedCity =
-    POPULAR_DESTINATIONS.some(
-      (d) =>
-        d.city === destinationCity.trim() &&
-        d.country !== destinationCountry.trim(),
-    ) ||
-    citySuggestions.some(
-      (c) =>
-        c.cityNameKo === destinationCity.trim() &&
-        c.countryNameKo &&
-        c.countryNameKo !== destinationCountry.trim(),
-    ) ||
-    (validatedCityCountry !== null &&
-      validatedCityCountry !== destinationCountry.trim());
-
-  // API 목록에 없는 도시라도 사용자가 직접 입력한 도시명을 유효한 것으로 인정
-  const isCityValid =
     destinationCity.trim().length > 0 &&
-    isCountryValid &&
-    !isKnownMismatchedCity;
+    selection?.country === destinationCountry.trim() &&
+    selection.city === destinationCity.trim() &&
+    !checkingDestination &&
+    !destinationUnavailable;
 
   const isStartDateValid = !startDate || DATE_REGEX.test(startDate.trim());
   const isEndDateValid =
@@ -262,8 +272,7 @@ export function useCourseCreateForm(
   const calculatedDays = calculateTotalDays(startDate, endDate);
 
   const isFormValid =
-    isCountryValid &&
-    isCityValid &&
+    isDestinationValid &&
     startDate.trim().length > 0 &&
     isStartDateValid &&
     endDate.trim().length > 0 &&
@@ -305,7 +314,10 @@ export function useCourseCreateForm(
     setShowCityDropdown,
     handleSelectCountry,
     handleSelectCity,
+    handleSelectListedDestination,
     handleSelectPopularDestination,
+    destinationUnavailable,
+    checkingDestination,
     startDate,
     endDate,
     budget,
