@@ -28,9 +28,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_SITE_URL || 'https://www.yeolo.app',
   ),
-  title: '여로 - 초개인화 여행 플랫폼',
+  title: '여로 - 나만의 여행 코스 만들기',
   description:
-    '당신의 취향, MBTI를 분석해 세상에 단 하나뿐인 최적의 여행 코스를 실시간으로 설계하는 초개인화 여행 플랫폼 여로(Yeolo)입니다.',
+    '여행지와 날짜, 예산을 선택하고 취향에 맞는 여행 코스를 만들어 보세요. 여로에서 일차별 일정과 지도를 확인하고 친구에게 공유할 수 있어요.',
   keywords: [
     '여로',
     'Yeolo',
@@ -52,7 +52,7 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: '여로 - 초개인화 여행 플랫폼',
+    title: '여로 - 나만의 여행 코스 만들기',
     description:
       '당신의 취향, MBTI를 분석해 세상에 단 하나뿐인 최적의 여행 코스를 실시간으로 설계합니다.',
     siteName: '여로 (Yeolo)',

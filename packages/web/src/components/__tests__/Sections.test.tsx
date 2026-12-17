@@ -29,6 +29,9 @@ it('offers both stores directly from the hero with a labelled service overview',
   expect(
     screen.getByRole('link', { name: /여로와 여행하는 방법/ }),
   ).toHaveAttribute('href', '#how-it-works');
+  expect(
+    screen.getByRole('link', { name: '웹에서 코스 만들기' }),
+  ).toHaveAttribute('href', '/');
 });
 
 it('introduces discovery, course planning and memories', () => {
@@ -54,27 +57,33 @@ it('switches guide content and selection state when choosing a step', () => {
   expect(steps[0]).toHaveAttribute('aria-pressed', 'false');
   expect(steps[1]).toHaveAttribute('aria-pressed', 'true');
   expect(
-    screen.getByRole('heading', { name: '복잡한 계획은 가볍게.' }),
+    screen.getByRole('heading', { name: '여행지와 날짜, 예산 고르기' }),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('heading', { name: '여행의 시작은, 나로부터.' }),
+    screen.queryByRole('heading', { name: '내가 좋아하는 풍경 찾기' }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /일정 확인 & 공유/ }));
   expect(steps[2]).toHaveAttribute('aria-pressed', 'true');
   expect(
-    screen.getByRole('heading', { name: '설렘은 함께, 기억은 오래.' }),
+    screen.getByRole('heading', { name: '완성한 코스를 친구에게 보내기' }),
   ).toBeInTheDocument();
 });
 
-it('offers six destination ideas with an app download route', () => {
+it('opens each available sample itinerary directly in the web planner', () => {
   render(<DestinationsSection />);
-  for (const name of ['제주도', '교토', '발리', '파리', '방콕', '바르셀로나']) {
+  for (const [name, id] of [
+    ['제주', 'jeju'],
+    ['교토', 'kyoto'],
+    ['파리', 'paris'],
+    ['방콕', 'bangkok'],
+    ['바르셀로나', 'barcelona'],
+  ]) {
     expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     expect(
       screen.getByRole('link', {
-        name: `${name} 여행을 위한 앱 다운로드 안내`,
+        name: new RegExp(name + '.*코스 보기'),
       }),
-    ).toHaveAttribute('href', '#download');
+    ).toHaveAttribute('href', '/#example/' + id);
   }
 });
 
@@ -83,6 +92,14 @@ it('provides FAQs and another direct store choice at the end', () => {
   expect(
     screen.getByText('여로는 어떤 앱인가요?').closest('details'),
   ).not.toHaveAttribute('open');
+  const question = screen.getByText(
+    '웹에서 만든 코스를 앱에서도 볼 수 있나요?',
+  );
+  fireEvent.click(question);
+  expect(question.closest('details')).toHaveAttribute('open');
+  expect(
+    screen.getByRole('region', { name: /조금 더 나답게/ }),
+  ).toHaveAttribute('id', 'download');
   expect(
     screen.getByRole('heading', { name: /조금 더 나답게/ }),
   ).toBeInTheDocument();

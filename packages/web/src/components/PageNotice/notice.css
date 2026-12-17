@@ -1,0 +1,104 @@
+.page-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  padding: clamp(54px, 8vw, 120px) 20px;
+  min-height: 66vh;
+  background: radial-gradient(ellipse 85% 65% at 50% 0%, #deefff, transparent);
+}
+.notice-art {
+  position: relative;
+  width: min(245px, 70vw);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+.notice-art img {
+  height: auto;
+  filter: drop-shadow(0 8px 8px #2052881f);
+}
+.notice-cloud {
+  position: absolute;
+  width: 25%;
+  left: 1%;
+  top: 1%;
+}
+.notice-cloud:last-child {
+  inset: auto -2% 1% auto;
+  width: 32%;
+}
+.notice-symbol {
+  width: 62%;
+}
+.page-notice h1 {
+  font-size: clamp(26px, 3.1vw, 38px);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  line-height: 1.3;
+}
+.notice-description {
+  margin: 14px auto 28px;
+  color: var(--muted);
+  font-size: clamp(15px, 1.4vw, 17px);
+  line-height: 1.7;
+  max-width: 410px;
+  text-wrap: balance;
+}
+.notice-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.notice-primary,
+.notice-home {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 12px 22px;
+  font-weight: 600;
+  border-radius: 14px;
+}
+.notice-primary {
+  color: white;
+  background: var(--action-blue);
+}
+.notice-primary:hover {
+  background: var(--blue-ink);
+}
+.notice-home {
+  background: var(--white);
+  border: 1px solid var(--card-border);
+}
+.notice-home:hover {
+  background: var(--bg-soft);
+}
+.download-bridge .page-notice {
+  min-height: 100dvh;
+}
+.notice-actions nav {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+}
+.notice-actions .store-buttons {
+  justify-content: center;
+}
+.notice-actions a:not([class]) {
+  color: var(--blue-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 520px) {
+  .notice-primary,
+  .notice-home {
+    padding-inline: 16px;
+    font-size: 15px;
+  }
+}

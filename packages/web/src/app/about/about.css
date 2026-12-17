@@ -1,0 +1,722 @@
+/* 소개 화면에만 적용해 웹 플래너와 초대 페이지의 공통 스타일을 유지합니다. */
+.about-page {
+  --about-blue: #1674ce;
+  --about-sky: #dfedff;
+  --about-gap: clamp(64px, 8vw, 112px);
+
+  --about-corners: clamp(22px, 3vw, 36px);
+}
+.about-page :is(h1, h2, h3) {
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.05em;
+}
+.about-page h2:not(.sr-only) {
+  font-size: clamp(28px, 3.05vw, 40px);
+}
+.about-page p {
+  color: var(--muted);
+  line-height: 1.7;
+  letter-spacing: -0.025em;
+}
+.about-page .store-buttons {
+  gap: 12px;
+}
+.about-page .store-button {
+  gap: 10px;
+  padding: 12px 23px;
+  border-radius: 14px;
+  min-height: 56px;
+}
+.about-page .store-button strong {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.about-page .store-symbol {
+  width: 22px;
+  height: 23px;
+}
+
+/* 앱 홈과 웹 플래너 */
+.about-hero {
+  position: relative;
+  overflow: clip;
+  background:
+    radial-gradient(ellipse 60% 100% at 76% 16%, #c9e5ff 0%, transparent 97%),
+    linear-gradient(158deg, var(--white) 4%, #f1f8ff 48%, #eaf5ff 100%);
+}
+.about-hero-inner {
+  display: grid;
+  grid-template-columns: 46% 54%;
+  align-items: center;
+  padding-block: clamp(46px, 5vw, 70px) clamp(58px, 5.5vw, 80px);
+}
+.about-copy {
+  padding-left: 6%;
+  z-index: 1;
+}
+.about-copy h1 {
+  font-size: clamp(40px, 4.85vw, 68px);
+  letter-spacing: -0.065em;
+  line-height: 1.2;
+}
+.about-copy h1 span {
+  color: var(--about-blue);
+}
+.about-copy p {
+  font-size: clamp(16px, 1.5vw, 20px);
+  margin: 24px 0 35px;
+  line-height: 1.65;
+}
+.about-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  min-height: 44px;
+  color: var(--about-blue);
+  font-weight: 600;
+  font-size: 17px;
+}
+.about-start svg {
+  transition: transform 0.2s;
+}
+.about-start:hover svg {
+  transform: translateX(4px);
+}
+.about-explore {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 44px;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  border-radius: 50%;
+}
+.about-explore:hover {
+  color: var(--about-blue);
+  background: var(--white);
+}
+.about-scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96%;
+  margin-inline: auto;
+}
+.about-scene > img,
+.flight-trail {
+  position: absolute;
+  height: auto;
+  pointer-events: none;
+}
+.flight-trail {
+  width: 100%;
+  left: -3%;
+  top: 0;
+  color: var(--primary);
+}
+.about-plane {
+  width: 31%;
+  right: -4.8%;
+  top: -1.2%;
+  transform: scaleX(-1) rotate(-9deg);
+  filter: drop-shadow(0 12px 11px #336fb72b);
+}
+.about-pin {
+  width: 23%;
+  bottom: 9%;
+  left: 3%;
+  transform: rotate(-18deg);
+  filter: drop-shadow(0 14px 11px #93421324);
+}
+.about-cloud {
+  filter: drop-shadow(0 8px 10px #456e9d22);
+}
+.about-cloud.far {
+  width: 17%;
+  left: 5%;
+  top: 6%;
+}
+.about-cloud.near {
+  width: 25%;
+  right: 1%;
+  bottom: 14%;
+}
+
+/* 간결한 기능 요약 */
+.about-features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding-block: clamp(40px, 5vw, 68px);
+  border-bottom: 1px solid var(--card-border);
+}
+.about-features article {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  justify-content: center;
+}
+.about-features article + article {
+  border-left: 1px solid var(--card-border);
+}
+.about-features article > span {
+  border-radius: 19px;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  background: var(--bg-soft);
+  color: var(--about-blue);
+  flex: none;
+}
+.about-features h3 {
+  font-size: clamp(17px, 1.5vw, 20px);
+}
+.about-features p {
+  font-size: clamp(14px, 1.1vw, 15px);
+  margin-top: 5px;
+}
+
+/* 선택한 단계의 설명과 여행 예시 */
+.about-guide {
+  display: grid;
+  grid-template-columns: 36fr 54fr;
+  align-items: center;
+  padding-inline: 3%;
+  gap: 9%;
+  margin-block: var(--about-gap);
+}
+.about-steps {
+  display: grid;
+  gap: 6px;
+  margin-top: 32px;
+}
+.about-steps button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 16px;
+  min-height: 66px;
+  padding: 14px 20px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+}
+.about-steps button:hover {
+  background: var(--bg-soft);
+}
+.about-steps button[aria-pressed='true'] {
+  background: #eaf4ff;
+  color: var(--blue-ink);
+}
+.about-steps span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 14px;
+  width: 28px;
+  height: 28px;
+}
+.about-steps button[aria-pressed='true'] span {
+  background: var(--about-blue);
+  color: var(--white);
+}
+.about-steps svg {
+  margin-left: auto;
+}
+.about-steps button[aria-pressed='true'] path {
+  stroke: currentColor;
+}
+#step-preview {
+  border-radius: var(--about-corners);
+  padding: 34px 24px 42px;
+  text-align: center;
+  background: linear-gradient(150deg, #e7f3ff, var(--bg-soft));
+  container-type: inline-size;
+}
+.about-illustration {
+  display: grid;
+  place-items: center;
+  height: clamp(165px, 51cqi, 260px);
+  margin-bottom: 20px;
+}
+#step-preview h3 {
+  font-size: clamp(21px, 1.84vw, 26px);
+}
+#step-preview p {
+  max-width: 365px;
+  margin: 12px auto 0;
+  font-size: clamp(15px, 1.2vw, 16px);
+  text-wrap: balance;
+  min-height: 3.4em;
+}
+.about-album {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.about-album img:not(:last-child) {
+  width: min(35cqi, 170px);
+  aspect-ratio: 4/5;
+  border: clamp(4px, 1.5cqi, 8px) solid white;
+  border-radius: 10%;
+  object-fit: cover;
+  box-shadow: 0 8px 25px #27496624;
+}
+.about-album img:first-child {
+  margin-right: -10cqi;
+  transform: translateY(4%) rotate(-14deg);
+}
+.about-album img:nth-child(2) {
+  position: relative;
+  z-index: 1;
+  transform: translateY(-6%) rotate(-2deg);
+}
+.about-album img:nth-child(3) {
+  margin-left: -10cqi;
+  transform: translateY(4%) rotate(14deg);
+}
+.about-album img:last-child {
+  position: absolute;
+  bottom: -9%;
+  right: 5%;
+  width: 33%;
+  transform: rotate(-9deg);
+  z-index: 2;
+  filter: drop-shadow(0 5px 12px #07376033);
+}
+.about-receipt,
+.about-postcard {
+  background: var(--white);
+  border-radius: 20px;
+  max-width: 355px;
+  box-shadow: 0 12px 30px #24376316;
+  text-align: left;
+}
+.about-receipt {
+  width: 90%;
+  padding: 1cqi 5cqi;
+}
+.about-receipt div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: min(14cqi, 68px);
+  color: var(--muted);
+  font-size: clamp(12px, 3.6cqi, 16px);
+}
+.about-receipt div + div {
+  border-top: 1px solid var(--card-border);
+}
+.about-receipt strong {
+  font-weight: 600;
+  margin-left: auto;
+  color: var(--navy);
+}
+.about-postcard {
+  position: relative;
+  width: 80%;
+  padding: 2.75cqi;
+  font-size: clamp(12px, 3cqi, 14px);
+}
+.about-postcard img:first-child {
+  aspect-ratio: 2.2;
+  object-fit: cover;
+  width: 100%;
+  border-radius: 12px;
+}
+.about-postcard img:last-child {
+  position: absolute;
+  right: 4cqi;
+  bottom: 5cqi;
+  max-width: 6cqi;
+}
+.about-postcard div {
+  margin: 2cqi 0 1cqi;
+  color: var(--muted);
+}
+.about-postcard span {
+  margin-left: 8px;
+}
+.about-postcard strong {
+  font-size: clamp(14px, 4.5cqi, 20px);
+}
+
+/* 공개 예시 일정 */
+.about-gallery {
+  margin-block: var(--about-gap);
+}
+.about-photos {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 32px;
+}
+.about-photos a {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  border-radius: 20px;
+  aspect-ratio: 4/5;
+  padding: clamp(14px, 1.5vw, 21px);
+  color: white;
+}
+.about-photos a::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 30%, #081f3b2b 48%, #061425ce);
+  z-index: -1;
+}
+.about-photos img {
+  object-fit: cover;
+  z-index: -2;
+  transition: transform 0.35s;
+}
+.about-photos a:hover img {
+  transform: scale(1.045);
+}
+.about-photos span {
+  font-size: 14px;
+  font-weight: 500;
+}
+.about-photos h3 {
+  font-size: clamp(19px, 1.8vw, 24px);
+  margin-top: 4px;
+}
+.about-photos svg {
+  transform: rotate(-45deg);
+  flex: none;
+  margin-bottom: 4px;
+}
+
+/* 질문과 다운로드 */
+.about-faq {
+  display: grid;
+  grid-template-columns: 36fr 64fr;
+  gap: 5%;
+  border-top: 1px solid var(--card-border);
+  padding-top: calc(var(--about-gap) * 0.76);
+  margin-bottom: var(--about-gap);
+}
+.about-faq details {
+  border-bottom: 1px solid var(--card-border);
+}
+.about-faq summary {
+  font-weight: 600;
+  font-size: clamp(16px, 1.5vw, 19px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 23px 0;
+  gap: 18px;
+  list-style: none;
+}
+.about-faq summary::-webkit-details-marker {
+  display: none;
+}
+.about-faq details:first-child summary {
+  padding-top: 10px;
+}
+.about-faq summary::after {
+  content: '';
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background:
+    linear-gradient(var(--muted), var(--muted)) center / 100% 2px no-repeat,
+    linear-gradient(var(--muted), var(--muted)) center / 2px 100% no-repeat;
+}
+.about-faq details[open] summary::after {
+  background-size:
+    100% 2px,
+    0 0;
+}
+.about-faq details[open] summary {
+  color: var(--blue-ink);
+}
+.about-faq p {
+  padding: 0 6% 24px 0;
+  font-size: clamp(15px, 1.2vw, 16px);
+}
+.about-download,
+.about-download > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 26px;
+}
+.about-download {
+  background: linear-gradient(115deg, #eaf5ff, var(--about-sky));
+  border-radius: var(--about-corners);
+  padding: clamp(32px, 5vw, 68px);
+  margin-bottom: var(--about-gap);
+}
+.about-download img {
+  width: clamp(68px, 7vw, 96px);
+  border-radius: 24%;
+}
+.about-page .about-download h2:not(.sr-only) {
+  font-size: clamp(28px, 2.72vw, 36px);
+}
+@media (max-width: 1024px) {
+  .about-copy {
+    padding: 0;
+  }
+  .about-features article {
+    flex-direction: column;
+    text-align: center;
+    gap: 14px;
+  }
+  .about-guide {
+    gap: 5%;
+    padding: 0;
+  }
+  .about-photos {
+    gap: 12px;
+  }
+  .about-photos a {
+    aspect-ratio: 3/4;
+  }
+  .about-photos span {
+    font-size: 13px;
+  }
+  .about-download,
+  .about-download > div:first-child {
+    gap: 18px;
+  }
+}
+@media (max-width: 860px) {
+  .about-page .store-button {
+    min-height: 50px;
+    padding: 10px 16px;
+    gap: 7px;
+  }
+  .about-page .store-button strong {
+    font-size: 15px;
+  }
+  .about-page .store-symbol {
+    width: 19px;
+    height: 20px;
+  }
+  .about-hero-inner {
+    grid-template-columns: 48% 52%;
+  }
+  .about-copy p {
+    margin: 18px 0 24px;
+  }
+  .about-steps button {
+    font-size: 16px;
+    padding: 12px 14px;
+    min-height: 58px;
+  }
+  .about-photos {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .about-photos a {
+    grid-column: span 2;
+    aspect-ratio: 1.24;
+  }
+  .about-photos a:nth-child(-n + 2) {
+    grid-column: span 3;
+    aspect-ratio: 1.9;
+  }
+  .about-faq {
+    grid-template-columns: 30fr 70fr;
+  }
+}
+@media (max-width: 720px) {
+  .about-hero-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+    padding: 46px 0 58px;
+  }
+  .about-copy {
+    text-align: center;
+  }
+  .about-copy h1 {
+    font-size: clamp(36px, 9.8vw, 48px);
+  }
+  .about-copy p {
+    font-size: clamp(14px, 3.85vw, 16px);
+    margin: 16px 0 23px;
+    line-height: 1.58;
+  }
+  .about-page .store-buttons {
+    justify-content: center;
+  }
+  .about-start {
+    font-size: 15px;
+    margin-top: 7px;
+  }
+  .about-hero {
+    background:
+      radial-gradient(ellipse 86% 55% at 54% 77%, #c5e3ff, transparent 95%),
+      linear-gradient(160deg, var(--white), #eef7ff);
+  }
+  .about-explore {
+    bottom: 6px;
+  }
+  .about-scene {
+    width: min(100%, 430px);
+  }
+  .about-features {
+    grid-template-columns: 1fr;
+    gap: 24px;
+    justify-items: center;
+  }
+  .about-features article {
+    width: min(100%, 340px);
+    gap: 18px;
+    flex-direction: row;
+    text-align: left;
+    justify-content: start;
+  }
+  .about-features article + article {
+    border: 0;
+  }
+  .about-features article > span {
+    height: 52px;
+    width: 52px;
+    border-radius: 16px;
+  }
+  .about-features p {
+    margin-top: 2px;
+  }
+  .about-guide,
+  .about-faq {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .about-guide h2 br {
+    display: none;
+  }
+  .about-steps {
+    display: flex;
+    margin-top: 24px;
+  }
+  .about-steps button {
+    flex: 1;
+    justify-content: center;
+    padding: 10px 4px;
+    min-height: 46px;
+    border-radius: 12px;
+    font-size: clamp(13px, 3vw, 16px);
+  }
+  .about-steps span,
+  .about-steps svg {
+    display: none;
+  }
+  #step-preview {
+    padding: 24px 18px 26px;
+  }
+  #step-preview p {
+    margin-top: 10px;
+    min-height: 4em;
+  }
+  .about-photos {
+    margin-top: 22px;
+  }
+  .about-photos a {
+    border-radius: 16px;
+  }
+  .about-download {
+    flex-direction: column;
+    gap: 25px;
+    padding: 36px 15px;
+  }
+  .about-download > div:first-child {
+    flex-direction: column;
+    text-align: center;
+  }
+}
+@media (max-width: 520px) {
+  .about-photos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .about-photos a,
+  .about-photos a:nth-child(-n + 2) {
+    grid-column: span 1;
+    aspect-ratio: 1;
+  }
+  .about-photos a:first-child {
+    grid-column: span 2;
+    aspect-ratio: 2.1;
+  }
+  .about-photos span {
+    font-size: 12px;
+  }
+  .about-photos svg {
+    width: 16px;
+  }
+  .about-postcard {
+    width: 86%;
+  }
+  .about-receipt {
+    width: 98%;
+  }
+  .about-guide h2 br {
+    display: block;
+  }
+  .about-steps {
+    gap: 2px;
+  }
+  .about-steps button {
+    letter-spacing: -0.045em;
+  }
+  .about-faq summary {
+    padding-block: 20px;
+  }
+  .about-download > div:first-child {
+    flex-direction: row;
+    text-align: left;
+  }
+}
+@media (max-width: 380px) {
+  .about-page .store-buttons {
+    gap: 8px;
+  }
+  .about-page .store-button {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .about-page .store-button strong {
+    font-size: 14px;
+  }
+  .about-features article {
+    gap: 12px;
+  }
+  .about-features p {
+    font-size: 13px;
+  }
+  .about-photos a {
+    padding: 11px;
+  }
+  .about-photos svg {
+    display: none;
+  }
+  .about-steps button {
+    font-size: 12px;
+    padding-inline: 1px;
+  }
+  .about-postcard img:last-child {
+    display: none;
+  }
+  .about-receipt div {
+    gap: 4px;
+  }
+  .about-page .about-download h2:not(.sr-only) {
+    font-size: 24px;
+  }
+}
