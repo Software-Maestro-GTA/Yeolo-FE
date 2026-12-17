@@ -67,6 +67,7 @@ beforeEach(() => {
   setAcceptLanguage('ko');
 });
 afterEach(() => {
+  jest.useRealTimers();
   server.resetHandlers();
   setAppVersion('');
   setVersionMismatchHandler(null);
@@ -107,6 +108,59 @@ describe.each([
     reconnect,
     interruption,
   }) => {
+    it.each(['POST', 'GET'])(
+      'keeps a %s stream open across 370s of heartbeat comments',
+      async (method) => {
+        jest.useFakeTimers();
+        const encoder = new TextEncoder();
+        const onProgress = jest.fn();
+        const complete = { status: 200, message: '완료', data: resultData };
+        const respond = () => {
+          let heartbeat: ReturnType<typeof setInterval>;
+          let finish: ReturnType<typeof setTimeout>;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(progressEvent));
+              heartbeat = setInterval(() => {
+                controller.enqueue(encoder.encode(':keepalive\n\n'));
+              }, 15_000);
+              finish = setTimeout(() => {
+                clearInterval(heartbeat);
+                controller.enqueue(
+                  encoder.encode(
+                    `event: complete\ndata: ${JSON.stringify(complete)}\n\n`,
+                  ),
+                );
+                controller.close();
+              }, 370_000);
+            },
+            cancel() {
+              clearInterval(heartbeat);
+              clearTimeout(finish);
+            },
+          });
+          return new HttpResponse(body, {
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        };
+        server.use(
+          http.post(`${apiUrl}${startPath}`, respond),
+          http.get(`${apiUrl}${reconnectPath}`, respond),
+        );
+        const request =
+          method === 'POST'
+            ? start()
+            : reconnect(apiUrl, token, jobId, { onProgress });
+        const outcome = request.catch((error) => error);
+        await jest.advanceTimersByTimeAsync(370_000);
+        expect(await outcome).toBe(resultId);
+        if (method === 'GET') {
+          expect(onProgress).toHaveBeenCalledTimes(1);
+          expect(onProgress).toHaveBeenCalledWith(progress);
+        }
+      },
+    );
+
     it('resubscribes with the creation key and replays progress and the saved ID', async () => {
       const complete = { status: 200, message: '완료', data: resultData };
       const onProgress = jest.fn();

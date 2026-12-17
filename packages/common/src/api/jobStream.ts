@@ -2,7 +2,10 @@
  * @file jobStream.ts
  * @description Shared SSE transport, cancellation, idle timeout, and subscriptions for API-JOB-1 and API-JOB-2.
  */
-import { parseServerSentEvents, type ServerSentEvent } from 'parse-sse';
+import {
+  ServerSentEventTransformStream,
+  type ServerSentEvent,
+} from 'parse-sse';
 import { ApiError } from './errors';
 import { assertCompatibleAppVersion, createHttpClient } from './kyClient';
 import { logger } from '../utils/logger';
@@ -34,27 +37,37 @@ function abortError(): DOMException {
   return new DOMException('SSE request was canceled.', 'AbortError');
 }
 
-async function waitForStream<T>(
-  read: () => Promise<T>,
-  signal: AbortSignal,
-  timeoutError: () => ApiError,
-): Promise<T> {
-  if (signal.aborted) throw abortError();
+/** Only a pending request or read owns a timer, even while the body buffers data. */
+function createIdleGuard(signal: AbortSignal, timeoutError: () => ApiError) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let rejectOnAbort: (() => void) | undefined;
+  let onTimeout: (() => void) | undefined;
 
-  const interrupted = new Promise<never>((_, reject) => {
-    rejectOnAbort = () => reject(abortError());
-    signal.addEventListener('abort', rejectOnAbort, { once: true });
-    timer = setTimeout(() => reject(timeoutError()), STREAM_IDLE_TIMEOUT_MS);
-  });
-
-  try {
-    return await Promise.race([Promise.resolve().then(read), interrupted]);
-  } finally {
+  function reset() {
+    if (!onTimeout) return;
     clearTimeout(timer);
-    if (rejectOnAbort) signal.removeEventListener('abort', rejectOnAbort);
+    timer = setTimeout(onTimeout, STREAM_IDLE_TIMEOUT_MS);
   }
+
+  async function wait<T>(read: () => Promise<T>): Promise<T> {
+    if (signal.aborted) throw abortError();
+    let rejectOnAbort: (() => void) | undefined;
+    const interrupted = new Promise<never>((_, reject) => {
+      rejectOnAbort = () => reject(abortError());
+      signal.addEventListener('abort', rejectOnAbort, { once: true });
+      onTimeout = () => reject(timeoutError());
+      reset();
+    });
+
+    try {
+      return await Promise.race([Promise.resolve().then(read), interrupted]);
+    } finally {
+      onTimeout = undefined;
+      clearTimeout(timer);
+      if (rejectOnAbort) signal.removeEventListener('abort', rejectOnAbort);
+    }
+  }
+
+  return { wait, reset };
 }
 
 /**
@@ -77,10 +90,9 @@ export async function* streamJobEvents(
   if (signal?.aborted) abort();
   signal?.addEventListener('abort', abort, { once: true });
 
-  const wait = <T>(read: () => Promise<T>) =>
-    waitForStream(read, controller.signal, () =>
-      connectionError(504, timeoutMessage),
-    );
+  const { wait, reset } = createIdleGuard(controller.signal, () =>
+    connectionError(504, timeoutMessage),
+  );
   let reader: ReadableStreamDefaultReader<ServerSentEvent> | undefined;
   try {
     const response = await wait(() => request(controller.signal));
@@ -115,7 +127,20 @@ export async function* streamJobEvents(
       throw connectionError(502, failureMessage);
     }
 
-    const eventReader = parseServerSentEvents(response).getReader();
+    if (!response.body) throw connectionError(502, failureMessage);
+    // Count bytes before parse-sse discards keep-alive comments.
+    type Chunk = Uint8Array<ArrayBuffer>;
+    const activity = new TransformStream<Chunk, Chunk>({
+      transform(chunk, sink) {
+        if (chunk.byteLength > 0) reset();
+        sink.enqueue(chunk);
+      },
+    });
+    const eventReader = response.body
+      .pipeThrough(activity)
+      .pipeThrough(new TextDecoderStream())
+      .pipeThrough(new ServerSentEventTransformStream())
+      .getReader();
     reader = eventReader;
     while (true) {
       const { done, value } = await wait(() => eventReader.read());

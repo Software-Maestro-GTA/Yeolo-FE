@@ -187,6 +187,56 @@ it('restarts the idle wait after progress and stops when the next event never ar
   expect(onComplete).not.toHaveBeenCalled();
 });
 
+it('times out only after 120 seconds of silence following the last heartbeat', async () => {
+  const open = createOpenResponse(progressEvent);
+  const onProgress = jest.fn();
+  let requestSignal: AbortSignal | undefined;
+  server.use(
+    http.post(endpoint, ({ request }) => {
+      requestSignal = request.signal;
+      return open.response;
+    }),
+  );
+  const pending = analyzeTastePreferenceStream(
+    'https://api.test',
+    'test-token',
+    payload,
+    { onProgress },
+  ).catch((error) => error);
+  await jest.advanceTimersByTimeAsync(15_000);
+  open.send(':keepalive\n\n');
+  await jest.advanceTimersByTimeAsync(119_999);
+  expect(requestSignal?.aborted).toBe(false);
+  expect(onProgress).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(await pending).toMatchObject({ status: 504, message: timeoutMessage });
+  expect(requestSignal?.aborted).toBe(true);
+  open.close();
+});
+
+it('aborts while waiting for a visible event even when heartbeats are arriving', async () => {
+  const open = createOpenResponse(':keepalive\n\n');
+  const owner = new AbortController();
+  const onProgress = jest.fn();
+  const onComplete = jest.fn();
+  server.use(http.post(endpoint, () => open.response));
+  const request = analyzeTastePreferenceStream(
+    'https://api.test',
+    'test-token',
+    payload,
+    { onProgress, onComplete },
+    { signal: owner.signal },
+  );
+  await jest.advanceTimersByTimeAsync(15_000);
+  open.send(':keepalive\n\n');
+  await jest.advanceTimersByTimeAsync(0);
+  owner.abort();
+  await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  expect(onProgress).not.toHaveBeenCalled();
+  expect(onComplete).not.toHaveBeenCalled();
+  open.close();
+});
+
 it('rejects an unsuccessful terminal response even if it contains a profile ID', async () => {
   const onComplete = jest.fn();
   server.use(
