@@ -5,8 +5,7 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Header } from '@/components/Header';
-import { Footer } from '@/components/Footer';
+import { PolicyPage } from '@/components/PolicyPage';
 
 export const metadata: Metadata = {
   title: '개인정보처리방침 | 여로 (Yeolo)',
@@ -18,9 +17,10 @@ export default function PrivacyPolicyPage() {
   const articles = [
     {
       id: 'article-1',
+      label: '수집 항목 및 방법',
       title: '제1조 (수집하는 개인정보 항목 및 수집방법)',
       content: (
-        <div className='flex flex-col gap-3 text-[14px] text-muted leading-[1.75]'>
+        <div className='policy-paragraphs'>
           <p>
             회사는 회원가입, 맞춤형 여행 코스 추천 서비스 제공을 위해 아래와
             같은 개인정보를 수집하고 있습니다.
@@ -56,9 +56,10 @@ export default function PrivacyPolicyPage() {
     },
     {
       id: 'article-2',
+      label: '수집 및 이용 목적',
       title: '제2조 (개인정보의 수집 및 이용 목적)',
       content: (
-        <div className='flex flex-col gap-3 text-[14px] text-muted leading-[1.75]'>
+        <div className='policy-paragraphs'>
           <p>회사는 수집한 개인정보를 다음의 목적을 위해 활용합니다.</p>
           <ol className='list-decimal pl-5 space-y-1.5'>
             <li>
@@ -85,9 +86,10 @@ export default function PrivacyPolicyPage() {
     },
     {
       id: 'article-3',
+      label: '보유 및 이용 기간',
       title: '제3조 (개인정보의 보유 및 이용 기간)',
       content: (
-        <div className='flex flex-col gap-2 text-[14px] text-muted leading-[1.75]'>
+        <div className='policy-paragraphs'>
           <p>
             1. 회사는 이용자의 개인정보를 원칙적으로 회원 탈퇴 시까지 보유 및
             이용합니다.
@@ -105,9 +107,10 @@ export default function PrivacyPolicyPage() {
     },
     {
       id: 'article-4',
+      label: '제3자 제공 및 처리위탁',
       title: '제4조 (개인정보의 제3자 제공 및 처리위탁)',
       content: (
-        <div className='flex flex-col gap-2 text-[14px] text-muted leading-[1.75]'>
+        <div className='policy-paragraphs'>
           <p>
             1. 회사는 이용자의 동의 없이 개인정보를 외부에 제공하지 않습니다.
           </p>
@@ -120,9 +123,10 @@ export default function PrivacyPolicyPage() {
     },
     {
       id: 'article-5',
+      label: '이용자와 법정대리인의 권리',
       title: '제5조 (이용자 및 법정대리인의 권리와 그 행사방법)',
       content: (
-        <div className='flex flex-col gap-2 text-[14px] text-muted leading-[1.75]'>
+        <div className='policy-paragraphs'>
           <p>
             1. 이용자는 언제든지 서비스 내 설정 메뉴를 통해 자신의 개인정보를
             조회하거나 수정할 수 있으며, 회원 탈퇴(가입해제)를 요청할 수
@@ -144,14 +148,15 @@ export default function PrivacyPolicyPage() {
     },
     {
       id: 'article-6',
+      label: '보호책임자 및 문의처',
       title: '제6조 (개인정보 보호책임자 및 문의처)',
       content: (
-        <div className='flex flex-col gap-2 text-[14px] text-muted leading-[1.75]'>
+        <div className='policy-paragraphs'>
           <p>
             회사는 이용자의 개인정보를 보호하고 개인정보와 관련한 불만을
             처리하기 위하여 아래와 같이 개인정보 보호책임자를 지정하고 있습니다.
           </p>
-          <div className='bg-[#f8fafc] border border-[#e2e8f0] rounded-xl p-4 mt-2'>
+          <div className='policy-note'>
             <p className='font-bold text-foreground'>
               개인정보 보호책임자 / 담당자
             </p>
@@ -170,68 +175,27 @@ export default function PrivacyPolicyPage() {
     },
     {
       id: 'appendix',
+      label: '부칙 및 시행일',
       title: '부칙',
-      content: (
-        <p className='text-[14px] text-muted leading-[1.75]'>
-          본 개인정보 처리방침은 2026년 7월 30일부터 적용됩니다.
-        </p>
-      ),
+      content: <p>본 개인정보 처리방침은 2026년 7월 30일부터 적용됩니다.</p>,
     },
   ];
 
   return (
-    <div className='min-h-screen flex flex-col bg-white text-foreground'>
-      <Header />
-
-      <main id='main-content' tabIndex={-1} className='flex-1 flex flex-col'>
-        {/* Title Banner */}
-        <section className='legal-banner'>
-          <div className='max-w-4xl mx-auto flex flex-col items-center gap-4'>
-            <div className='inline-flex items-center px-3.5 py-1.5 rounded-[20px] bg-mint-light'>
-              <span className='text-blue-ink text-[13px] font-bold tracking-tight'>
-                여로 서비스 이용 약관 &amp; 정책
-              </span>
-            </div>
-            <h1 className='text-[32px] sm:text-[40px] font-extrabold text-foreground tracking-tight'>
-              개인정보처리방침
-            </h1>
-            <p className='text-[14px] font-medium text-muted'>
-              시행일: 2026년 7월 30일
-            </p>
-          </div>
-        </section>
-
-        {/* Content Box */}
-        <section className='legal-content'>
-          <div className='max-w-4xl mx-auto flex flex-col gap-10'>
-            {/* Intro */}
-            <div className='flex flex-col gap-6'>
-              <p className='text-[15px] text-muted leading-[1.75]'>
-                여로(Yeolo, 이하 &quot;회사&quot; 또는 &quot;서비스&quot;)는
-                이용자의 개인정보를 중요시하며, 「개인정보 보호법」 및
-                「정보통신망 이용촉진 및 정보보호 등에 관한 법률」 등 관련
-                법령을 준수하고 있습니다. 본 개인정보 처리방침은 이용자가
-                제공하는 개인정보가 어떠한 용도와 방식으로 이용되고 있으며,
-                개인정보보호를 위해 어떠한 조치가 취해지고 있는지 알려드립니다.
-              </p>
-              <div className='w-full h-px bg-slate-200' />
-            </div>
-
-            {/* Articles */}
-            {articles.map((item) => (
-              <div key={item.id} className='flex flex-col gap-4'>
-                <h2 className='text-[18px] font-bold text-foreground tracking-tight'>
-                  {item.title}
-                </h2>
-                {item.content}
-                <div className='w-full h-px bg-slate-200 mt-4' />
-              </div>
-            ))}
-          </div>
-        </section>
-      </main>
-
-      <Footer />
-    </div>
+    <PolicyPage
+      name='privacy'
+      subtitle='시행일: 2026년 7월 30일'
+      intro={
+        <>
+          여로(Yeolo, 이하 &quot;회사&quot; 또는 &quot;서비스&quot;)는 이용자의
+          개인정보를 중요시하며, 「개인정보 보호법」 및 「정보통신망 이용촉진 및
+          정보보호 등에 관한 법률」 등 관련 법령을 준수하고 있습니다. 본
+          개인정보 처리방침은 이용자가 제공하는 개인정보가 어떠한 용도와
+          방식으로 이용되고 있으며, 개인정보보호를 위해 어떠한 조치가 취해지고
+          있는지 알려드립니다.
+        </>
+      }
+      sections={articles}
+    />
   );
 }
