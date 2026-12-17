@@ -3,17 +3,47 @@
  * @description Resumes existing SSE jobs in the foreground after network recovery, with bounded retries for transient GET failures.
  */
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import {
   ApiError,
   CourseStreamError,
+  type JobAlreadyRunningError,
   JobStreamTerminalError,
   TasteStreamError,
 } from '@yeolo/common';
 import { APP_CONFIG } from '../constants/config';
+import { UI_STRINGS } from '../constants/strings';
+import { savePendingSseJob, type JobKind } from './sseJobStorage';
 import { waitForAppActive } from './waitForAppActive';
 
 const runningJobs = new Map<AbortController, string | null>();
+
+/**
+ * Replaces the rejected POST's local key before reconnecting to the server's
+ * active job. Explain that the new inputs did not change the existing job.
+ * @param kind Account-scoped local storage namespace.
+ * @param userId Current signed-in owner, when available.
+ * @param job Validated 409 response from the start request.
+ * @param signal Owner cancellation while waiting for the foreground.
+ * @returns The ID to use for all subsequent GETs and cleanup.
+ * @throws On persistence failure or cancellation.
+ */
+export async function adoptRunningSseJob(
+  kind: JobKind,
+  userId: string | null,
+  job: JobAlreadyRunningError,
+  signal: AbortSignal,
+): Promise<string> {
+  if (signal.aborted) throw new Error('SSE reconnection cancelled');
+  if (userId) await savePendingSseJob(kind, userId, job.jobId);
+  await waitForAppActive(signal);
+  const strings =
+    kind === 'course'
+      ? UI_STRINGS.COURSE_GENERATING
+      : UI_STRINGS.TASTE_ANALYSIS;
+  Alert.alert(job.message, strings.ALREADY_RUNNING);
+  return job.jobId;
+}
 
 /** Register an operation that survives screen changes until its owner signs out. */
 export function trackSseJob(

@@ -11,9 +11,10 @@ import NetInfo, {
 import { QueryClientProvider } from '@tanstack/react-query';
 import { requireOptionalNativeModule } from 'expo';
 import { logEvent } from '@react-native-firebase/analytics';
-import { AppState, type AppStateStatus } from 'react-native';
+import { Alert, AppState, type AppStateStatus } from 'react-native';
 import {
   ApiError,
+  JobAlreadyRunningError,
   JobStreamTerminalError,
   CourseStreamError,
   createCourseStreamApi,
@@ -199,6 +200,64 @@ it('reconnects a disconnected request with the saved start ID before reporting f
   expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
   expect(await AsyncStorage.getItem(jobKey)).toBeNull();
   expect(useCourseStore.getState().error).toBeNull();
+});
+
+it('adopts a running job before GET while the native lease keeps its original ID', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'owner' })],
+    ['accessToken', 'test-token'],
+  ]);
+  const jobKey = 'sse-job:course:owner';
+  const jobId = '82c7f254-689f-4506-987f-7ee33b0ae168';
+  const progress = { step: 'GENERATING_ROUTE', message: '동선 생성 중' };
+  const alert = jest.spyOn(Alert, 'alert');
+  const onProgress = jest.fn();
+  const rejection = new JobAlreadyRunningError(
+    '이미 코스를 생성하고 있습니다.',
+    jobId,
+    progress,
+  );
+  jest.mocked(createCourseStreamApi).mockRejectedValueOnce(rejection);
+  jest
+    .mocked(reconnectCourseGenerationStream)
+    .mockImplementationOnce(async (_url, _token, requestedId, callbacks) => {
+      expect(requestedId).toBe(jobId);
+      expect(await AsyncStorage.getItem(jobKey)).toBe(jobId);
+      expect(onProgress).toHaveBeenCalledWith(progress);
+      callbacks?.onComplete?.(complete);
+      return complete.data.courseId;
+    });
+
+  await expect(
+    createBackgroundCourseStreamApi('https://api.test', 'test-token', payload, {
+      onProgress,
+    }),
+  ).resolves.toBe(complete.data.courseId);
+  const leaseId = native.startAsync.mock.calls[0][0];
+  expect(alert).toHaveBeenCalledWith(
+    rejection.message,
+    UI_STRINGS.COURSE_GENERATING.ALREADY_RUNNING,
+  );
+  expect(leaseId).not.toBe(jobId);
+  expect(native.finishAsync).toHaveBeenCalledWith(leaseId, true);
+  expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
+  expect(reconnectCourseGenerationStream).toHaveBeenCalledTimes(1);
+  expect(await AsyncStorage.getItem(jobKey)).toBeNull();
+});
+
+it('does not resubscribe on a same-key request mismatch', async () => {
+  await AsyncStorage.multiSet([
+    ['user', JSON.stringify({ userId: 'owner' })],
+    ['accessToken', 'test-token'],
+  ]);
+  const rejection = new ApiError(409, '요청 본문 불일치');
+  jest.mocked(createCourseStreamApi).mockRejectedValueOnce(rejection);
+  await expect(
+    createBackgroundCourseStreamApi('https://api.test', 'test-token', payload),
+  ).rejects.toBe(rejection);
+  expect(createCourseStreamApi).toHaveBeenCalledTimes(1);
+  expect(reconnectCourseGenerationStream).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem('sse-job:course:owner')).toBeNull();
 });
 
 it('waits offline, then resumes one GET with the current token when foreground and network recover', async () => {

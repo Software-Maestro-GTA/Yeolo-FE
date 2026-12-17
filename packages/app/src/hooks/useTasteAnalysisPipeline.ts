@@ -6,6 +6,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { randomUUID } from 'expo-crypto';
 import {
   analyzeTastePreferenceStream,
+  JobAlreadyRunningError,
   logger,
   reconnectTasteAnalysisStream,
   TasteStreamError,
@@ -19,7 +20,11 @@ import {
   readSseJobSession,
   savePendingSseJob,
 } from '../services/sseJobStorage';
-import { recoverSseJob, trackSseJob } from '../services/sseRecovery';
+import {
+  adoptRunningSseJob,
+  recoverSseJob,
+  trackSseJob,
+} from '../services/sseRecovery';
 import { APP_CONFIG, UI_STRINGS } from '../constants';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 
@@ -153,7 +158,7 @@ function startRun(
 
       const apiUrl =
         process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
-      const jobId = pendingJobId ?? randomUUID();
+      let jobId = pendingJobId ?? randomUUID();
       const clearJob = async () => {
         if (userId) {
           await clearPendingSseJob('taste', userId, jobId).catch((error) => {
@@ -180,15 +185,22 @@ function startRun(
           }
           return currentToken;
         };
-        const reconnect = async () => {
+        const reconnect = async (conflict?: JobAlreadyRunningError) => {
           reconnecting = true;
-          updateRun(run, {
-            progress: {
-              ...run.snapshot.progress,
-              step1Status: 'COMPLETED',
-              currentMessage: UI_STRINGS.TASTE_ANALYSIS.RECONNECTING,
-            },
-          });
+          if (conflict) {
+            jobId = await adoptRunningSseJob('taste', userId, conflict, signal);
+          }
+          if (conflict?.progress) {
+            callbacks.onProgress?.(conflict.progress);
+          } else {
+            updateRun(run, {
+              progress: {
+                ...run.snapshot.progress,
+                step1Status: 'COMPLETED',
+                currentMessage: UI_STRINGS.TASTE_ANALYSIS.RECONNECTING,
+              },
+            });
+          }
           return recoverSseJob(
             async () =>
               reconnectTasteAnalysisStream(
@@ -224,9 +236,11 @@ function startRun(
               },
             );
           } catch (error) {
-            if (!(error instanceof TasteStreamError) || signal.aborted)
-              throw error;
-            return await reconnect();
+            if (signal.aborted) throw error;
+            if (error instanceof JobAlreadyRunningError)
+              return await reconnect(error);
+            if (error instanceof TasteStreamError) return await reconnect();
+            throw error;
           }
         } catch (error) {
           if ((!pendingJobId && !posted) || isFinishedSseJob(error)) {

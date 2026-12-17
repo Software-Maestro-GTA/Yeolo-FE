@@ -15,6 +15,18 @@ export class ApiError extends Error {
 /** A connected SSE stream reported that the server job ended unsuccessfully. */
 export class JobStreamTerminalError extends ApiError {}
 
+/** A start request conflicts with an existing job that the owner can resume. */
+export class JobAlreadyRunningError extends ApiError {
+  constructor(
+    message: string,
+    public readonly jobId: string,
+    public readonly progress?: { step: string; message: string },
+  ) {
+    super(409, message);
+    this.name = 'JobAlreadyRunningError';
+  }
+}
+
 /** A server HTTP 426 requires an app update without clearing the user's session. */
 export class AppVersionMismatchError extends ApiError {
   constructor(

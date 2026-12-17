@@ -8,7 +8,7 @@ import NetInfo, {
   type NetInfoState,
   type NetInfoChangeHandler,
 } from '@react-native-community/netinfo';
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { logEvent } from '@react-native-firebase/analytics';
@@ -491,7 +491,8 @@ describe('TasteAnalysisScreen UI & Progress', () => {
     expect(mockOnFinish).not.toHaveBeenCalled();
   });
 
-  it('분석 연결이 끊기면 저장한 시작 요청의 UUID로 GET을 호출하고 결과로 이동한다', async () => {
+  it.each(['중복', '단절'])('%s 시 기존 ID로 복구한다', async (reason) => {
+    const alert = jest.spyOn(Alert, 'alert');
     await AsyncStorage.multiSet([
       ['user', JSON.stringify({ userId: analysisUser })],
       ['accessToken', 'taste-token'],
@@ -506,13 +507,31 @@ describe('TasteAnalysisScreen UI & Progress', () => {
           request.headers.get('Idempotency-Key'),
           await readPendingSseJob('taste', analysisUser),
         );
+        if (reason === '중복') {
+          return HttpResponse.json(
+            {
+              status: 409,
+              message: '이미 취향을 분석하고 있습니다.',
+              data: {
+                code: 'JOB_ALREADY_RUNNING',
+                jobType: 'TASTE_ANALYSIS',
+                jobStatus: 'RUNNING',
+                jobId: savedJobId,
+                step: null,
+                message: null,
+              },
+            },
+            { status: 409 },
+          );
+        }
         return tasteEventStream(
           'event: progress\ndata: {"step":"ANALYZING_PREFERENCE","message":"분석 중"}\n\n',
         );
       }),
-      http.get(jobEndpoint, ({ params, request }) => {
+      http.get(jobEndpoint, async ({ params, request }) => {
         reconnect(
           params.jobId,
+          await readPendingSseJob('taste', analysisUser),
           request.headers.get('Accept'),
           request.headers.get('Authorization'),
         );
@@ -557,11 +576,52 @@ describe('TasteAnalysisScreen UI & Progress', () => {
     const jobId = post.mock.calls[0][0];
     expect(jobId).toMatch(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i);
     expect(post.mock.calls).toEqual([[jobId, jobId]]);
+    const actualId = reason === '중복' ? savedJobId : jobId;
+    if (reason === '중복') {
+      expect(alert).toHaveBeenCalledWith(
+        '이미 취향을 분석하고 있습니다.',
+        UI_STRINGS.TASTE_ANALYSIS.ALREADY_RUNNING,
+      );
+    } else {
+      expect(alert).not.toHaveBeenCalled();
+    }
     expect(reconnect.mock.calls).toEqual([
-      [jobId, 'text/event-stream', 'Bearer taste-token'],
+      [actualId, actualId, 'text/event-stream', 'Bearer taste-token'],
     ]);
     expect(screen.queryByTestId('error-container')).toBeNull();
     expect(fetchPhotosWithExifData).toHaveBeenCalledTimes(1);
+    await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
+  });
+
+  it('같은 작업 ID에 본문이 다르면 재구독 없이 오류를 표시한다', async () => {
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId: analysisUser })],
+      ['accessToken', 'taste-token'],
+    ]);
+    const message =
+      '같은 작업 ID에 다른 작업 종류 또는 요청 본문을 사용할 수 없습니다.';
+    const post = jest.fn();
+    const get = jest.fn();
+    server.use(
+      http.post(analysisEndpoint, () => {
+        post();
+        return HttpResponse.json(
+          { status: 409, message, data: null },
+          { status: 409 },
+        );
+      }),
+      http.get(jobEndpoint, () => {
+        get();
+        return HttpResponse.error();
+      }),
+    );
+
+    const screen = await render(
+      <TasteAnalysisScreen onFinish={mockOnFinish} />,
+    );
+    await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
     await expect(readPendingSseJob('taste', analysisUser)).resolves.toBeNull();
   });
 

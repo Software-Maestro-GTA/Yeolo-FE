@@ -263,6 +263,8 @@ export const UI_STRINGS = {
     INSIGHTS_BADGE: '수집 중',
     DEFAULT_INSIGHT_MESSAGE: '실시간 가공 데이터를 처리하고 있습니다.',
     RECONNECTING: '진행 중인 취향 분석에 다시 연결하고 있어요.',
+    ALREADY_RUNNING:
+      '이번에 선택한 사진은 추가하지 않고 기존 분석을 이어서 보여드려요.',
     SESSION_CHANGED: '로그인 상태가 바뀌었어요. 다시 시도해 주세요.',
     ERROR_CARD_TITLE: '사진 분석 오류',
     PERMISSION_ERROR:
@@ -393,6 +395,8 @@ export const UI_STRINGS = {
     RETURN_TO_CREATE_BTN: '여행 코스 생성 화면으로',
     SESSION_CHANGED: '로그인 상태가 바뀌었어요. 다시 시도해 주세요.',
     BACKGROUND_CHANNEL: '여행 코스 생성',
+    ALREADY_RUNNING:
+      '이번에 입력한 조건은 적용되지 않아요. 기존 코스 생성을 이어서 보여드려요.',
     BACKGROUND_TITLE: '여행 코스를 생성하고 있어요',
     BACKGROUND_MESSAGE: '다른 앱을 사용하는 동안에도 코스를 만들고 있어요.',
     BACKGROUND_UNAVAILABLE:

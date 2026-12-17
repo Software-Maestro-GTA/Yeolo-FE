@@ -77,6 +77,7 @@ afterAll(() => server.close());
 describe.each([
   {
     spec: 'API-JOB-1',
+    jobType: 'TASTE_ANALYSIS',
     startPath: '/api/users/me/taste-profile/analysis',
     reconnectPath: '/api/users/me/taste-profile/analysis/:jobId/events',
     payload: tastePayload,
@@ -88,6 +89,7 @@ describe.each([
   },
   {
     spec: 'API-JOB-2',
+    jobType: 'COURSE_GENERATION',
     startPath: '/api/courses',
     reconnectPath: '/api/courses/generation/:jobId/events',
     payload: coursePayload,
@@ -101,6 +103,7 @@ describe.each([
   '$spec',
   ({
     startPath,
+    jobType,
     reconnectPath,
     payload,
     resultData,
@@ -160,6 +163,44 @@ describe.each([
         }
       },
     );
+
+    it('exposes the existing ID and progress only for a matching running job', async () => {
+      const message = '이미 진행 중인 작업이 있습니다.';
+      const data = {
+        code: 'JOB_ALREADY_RUNNING',
+        jobId: resultId,
+        jobType,
+        jobStatus: 'RUNNING',
+        ...progress,
+      };
+      const rejectStart = (body: typeof data | null) =>
+        http.post(`${apiUrl}${startPath}`, () =>
+          HttpResponse.json(
+            { status: 409, message, data: body },
+            { status: 409 },
+          ),
+        );
+      server.use(rejectStart(data));
+      await expect(start()).rejects.toMatchObject({
+        status: 409,
+        message,
+        jobId: resultId,
+        progress,
+      });
+
+      for (const conflict of [
+        null,
+        { ...data, code: 'OTHER' },
+        { ...data, jobId: 'bad-id' },
+        { ...data, jobStatus: 'FAILED' },
+        { ...data, jobType: 'OTHER' },
+      ]) {
+        server.use(rejectStart(conflict));
+        const request = start();
+        await expect(request).rejects.toMatchObject({ status: 409 });
+        await expect(request).rejects.not.toHaveProperty('jobId');
+      }
+    });
 
     it('resubscribes with the creation key and replays progress and the saved ID', async () => {
       const complete = { status: 200, message: '완료', data: resultData };

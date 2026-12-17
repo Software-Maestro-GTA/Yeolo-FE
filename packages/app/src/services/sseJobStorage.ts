@@ -6,11 +6,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ApiError,
   CourseStreamError,
+  JobAlreadyRunningError,
   JobStreamTerminalError,
   TasteStreamError,
 } from '@yeolo/common';
 
-type JobKind = 'course' | 'taste';
+export type JobKind = 'course' | 'taste';
 
 function storageKey(kind: JobKind, userId: string): string {
   return `sse-job:${kind}:${userId}`;
@@ -76,7 +77,11 @@ export function clearPendingSseJob(
 
 /** A server terminal event or a definitive rejection ends local recovery. */
 export function isFinishedSseJob(error: unknown): boolean {
-  if (error instanceof CourseStreamError || error instanceof TasteStreamError) {
+  if (
+    error instanceof CourseStreamError ||
+    error instanceof TasteStreamError ||
+    error instanceof JobAlreadyRunningError
+  ) {
     return false;
   }
   return (

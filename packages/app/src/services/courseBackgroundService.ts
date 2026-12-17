@@ -7,6 +7,7 @@ import { randomUUID } from 'expo-crypto';
 import { AppState, Platform } from 'react-native';
 import {
   ApiError,
+  JobAlreadyRunningError,
   JobStreamTerminalError,
   createCourseStreamApi,
   reconnectCourseGenerationStream,
@@ -22,7 +23,7 @@ import {
   readSseJobSession,
   savePendingSseJob,
 } from './sseJobStorage';
-import { recoverSseJob, trackSseJob } from './sseRecovery';
+import { adoptRunningSseJob, recoverSseJob, trackSseJob } from './sseRecovery';
 
 interface CourseBackgroundModule {
   startAsync(
@@ -143,23 +144,33 @@ export async function createBackgroundCourseStreamApi(
       return courseId;
     } catch (error) {
       if (owner.signal.aborted) throw error;
-      if (
+      const interrupted =
         error instanceof CourseStreamError ||
-        (signal.aborted && !(error instanceof ApiError))
-      ) {
-        reconnecting = true;
-        // Native expiration cancels the POST stream, so the GET needs a fresh signal.
-        return reconnectPendingCourseStream(
-          apiUrl,
-          accessToken,
+        (signal.aborted && !(error instanceof ApiError));
+      // Keep the native execution lease on the original ID until finishAsync.
+      let resumeId = jobId;
+      if (error instanceof JobAlreadyRunningError) {
+        resumeId = await adoptRunningSseJob(
+          'course',
           userId,
-          jobId,
-          streamCallbacks,
+          error,
           owner.signal,
         );
+        if (error.progress) streamCallbacks?.onProgress?.(error.progress);
+      } else if (!interrupted) {
+        await forgetCourseJob(userId, jobId);
+        throw error;
       }
-      await forgetCourseJob(userId, jobId);
-      throw error;
+      reconnecting = true;
+      // Native expiration cancels the POST stream, so the GET needs a fresh signal.
+      return reconnectPendingCourseStream(
+        apiUrl,
+        accessToken,
+        userId,
+        resumeId,
+        streamCallbacks,
+        owner.signal,
+      );
     }
   };
 

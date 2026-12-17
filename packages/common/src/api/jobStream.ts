@@ -6,7 +6,7 @@ import {
   ServerSentEventTransformStream,
   type ServerSentEvent,
 } from 'parse-sse';
-import { ApiError } from './errors';
+import { ApiError, JobAlreadyRunningError } from './errors';
 import { assertCompatibleAppVersion, createHttpClient } from './kyClient';
 import { logger } from '../utils/logger';
 
@@ -17,6 +17,12 @@ interface JobEventData {
   tasteProfileId?: unknown;
   id?: unknown;
   data?: {
+    code?: unknown;
+    jobType?: unknown;
+    jobStatus?: unknown;
+    jobId?: unknown;
+    step?: unknown;
+    message?: unknown;
     courseId?: unknown;
     tasteProfileId?: unknown;
     id?: unknown;
@@ -32,6 +38,7 @@ interface JobStreamSettings {
 }
 
 const STREAM_IDLE_TIMEOUT_MS = 120_000;
+const JOB_ID_PATTERN = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 function abortError(): DOMException {
   return new DOMException('SSE request was canceled.', 'AbortError');
@@ -111,6 +118,33 @@ export async function* streamJobEvents(
       if (response.status === 200 && jsonCourse && json?.data?.courseId) {
         yield { type: 'complete', data: { ...json, status: 200 } };
         return;
+      }
+
+      // A same-key mismatch is also a 409. Only the other running job can be resumed.
+      if (response.status === 409 && responseFormat !== 'subscription') {
+        const job = json?.data;
+        const expectedType =
+          responseFormat === 'legacy-course'
+            ? 'COURSE_GENERATION'
+            : 'TASTE_ANALYSIS';
+        if (
+          job?.code === 'JOB_ALREADY_RUNNING' &&
+          job.jobType === expectedType &&
+          job.jobStatus === 'RUNNING' &&
+          typeof job.jobId === 'string' &&
+          JOB_ID_PATTERN.test(job.jobId)
+        ) {
+          const progress =
+            typeof job.step === 'string' && typeof job.message === 'string'
+              ? { step: job.step, message: job.message }
+              : undefined;
+          throw new JobAlreadyRunningError(
+            json?.message || failureMessage,
+            job.jobId,
+            progress,
+          );
+        }
+        throw new ApiError(409, json?.message || failureMessage);
       }
 
       const status =
