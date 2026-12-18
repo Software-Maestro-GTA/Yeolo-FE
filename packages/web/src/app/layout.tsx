@@ -6,6 +6,8 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import { DEFAULT_SHARE_IMAGE } from '@/lib/share-image';
+import { AnalyticsTracker } from '@/components/Analytics/AnalyticsTracker';
+import { AnalyticsConsent } from '@/components/Analytics/AnalyticsConsent';
 import '@/styles/globals.css';
 
 const pretendard = localFont({
@@ -82,6 +84,8 @@ export default function RootLayout({
           본문으로 바로가기
         </a>
         {children}
+        <AnalyticsTracker />
+        <AnalyticsConsent />
       </body>
     </html>
   );

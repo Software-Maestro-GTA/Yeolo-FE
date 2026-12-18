@@ -6,6 +6,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PolicyPage } from '@/components/PolicyPage';
+import { AnalyticsPreferences } from '@/components/Analytics/AnalyticsConsent';
 
 export const metadata: Metadata = {
   title: '개인정보처리방침 | 여로 (Yeolo)',
@@ -38,6 +39,11 @@ export default function PrivacyPolicyPage() {
                 </span>{' '}
                 여행 취향 설문 응답 데이터, 사진/미디어 메타데이터 (촬영 시간 및
                 장소 위치 정보), 서비스 이용 기록, 접속 로그, 쿠키
+              </li>
+              <li>
+                웹 이용 분석에 동의하면 쿠키와 기기 식별자를 이용해 방문 경로,
+                화면 조회, 로그인, 코스 생성, 예약처 이동 등의 이용 기록을
+                수집합니다.
               </li>
             </ul>
           </div>
@@ -81,6 +87,16 @@ export default function PrivacyPolicyPage() {
               이용 기록 분석을 통한 서비스 기능 개선 및 맞춤형 콘텐츠 제공
             </li>
           </ol>
+          <div id='analytics-preferences' className='policy-note'>
+            <p className='font-bold text-foreground'>
+              웹 이용 분석 설정 (선택)
+            </p>
+            <p>
+              여로는 Google Firebase Analytics(GA4)로 웹 이용 통계를 분석해
+              서비스를 개선합니다.
+            </p>
+            <AnalyticsPreferences />
+          </div>
         </div>
       ),
     },

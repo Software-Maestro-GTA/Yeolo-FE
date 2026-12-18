@@ -5,16 +5,31 @@
 
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { getDownloadUrl } from '@/lib/download';
+import { APP_STORE_URL, PLAY_STORE_URL, getDownloadUrl } from '@/lib/download';
+import { trackOutbound } from '@/lib/analytics';
 import { StoreButtons } from '@/components/StoreButtons/StoreButtons';
 import { PageNotice } from '@/components/PageNotice';
 
 /** 기기 판별 후 현재 방문 기록을 대체하고, 자동 이동이 차단되면 수동 링크를 제공합니다. */
 export default function DownloadPage() {
+  const started = useRef(false);
   useEffect(() => {
-    window.location.replace(getDownloadUrl(navigator));
+    if (started.current) return;
+    started.current = true;
+    const destination = getDownloadUrl(navigator);
+    const go = () => window.location.replace(destination);
+    if (destination === APP_STORE_URL || destination === PLAY_STORE_URL) {
+      trackOutbound(
+        'app_store_opened',
+        {
+          store: destination === APP_STORE_URL ? 'ios' : 'android',
+          trigger: 'redirect',
+        },
+        go,
+      );
+    } else go();
   }, []);
 
   return (
