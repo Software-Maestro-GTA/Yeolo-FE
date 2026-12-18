@@ -8,7 +8,10 @@ import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import type { CourseDetail, ItineraryStop } from '@yeolo/common';
+import { trackEvent } from '@/lib/analytics';
 import { CourseResult } from './CourseResult';
+
+jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
 
 const origin = 'https://yeolo.test';
 const dom = new JSDOM('', { url: origin });
@@ -30,6 +33,7 @@ beforeAll(() => {
 afterEach(() => {
   server.resetHandlers();
   copy.mockReset();
+  jest.mocked(trackEvent).mockClear();
 });
 afterAll(() => {
   server.close();
@@ -223,6 +227,12 @@ it('초대 링크 발급이 거절되면 안내하고 재시도하면 링크를 
   fireEvent.click(share);
   await waitFor(() => expect(copy).toHaveBeenCalledWith(shareUrl));
   expect(ui.queryByRole('alert')).toBeNull();
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['course_share_started'],
+    ['course_share_failed'],
+    ['course_share_started'],
+    ['course_share_link_created'],
+  ]);
 });
 
 it('공유 시 인증이 만료되면 다시 로그인하도록 알리고 링크를 복사하지 않는다', async () => {
@@ -242,6 +252,10 @@ it('공유 시 인증이 만료되면 다시 로그인하도록 알리고 링크
   fireEvent.click(ui.getByRole('button', { name: '공유 링크 복사' }));
   await waitFor(() => expect(onExpired).toHaveBeenCalledTimes(1));
   expect(copy).not.toHaveBeenCalled();
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['course_share_started'],
+    ['course_share_failed'],
+  ]);
 });
 
 it('클립보드 권한이 없으면 현재 웹의 초대 링크를 직접 복사할 수 있게 한다', async () => {
@@ -264,4 +278,12 @@ it('클립보드 권한이 없으면 현재 웹의 초대 링크를 직접 복�
   fireEvent.click(ui.getByRole('button', { name: '공유 링크 복사' }));
   const link = await ui.findByRole('textbox', { name: '코스 공유 링크' });
   expect(link.getAttribute('value')).toBe(origin + '/invite/token');
+  copy.mockResolvedValue(undefined);
+  fireEvent.click(ui.getByRole('button', { name: '공유 링크 복사' }));
+  await ui.findByText('공유 링크를 복사했어요.');
+  expect(copy).toHaveBeenCalledTimes(2);
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['course_share_started'],
+    ['course_share_link_created'],
+  ]);
 });

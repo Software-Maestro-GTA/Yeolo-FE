@@ -26,25 +26,33 @@ import {
   type CourseSummary,
   type CourseStreamCallbacks,
 } from '@yeolo/common';
+import { trackEvent } from '@/lib/analytics';
 
 // The same-origin route handler supplies the actual bearer token from HttpOnly cookies.
 const SESSION = 'web-session';
 
-function readJob(key: string) {
+// A 409 can attach this tab to a job started elsewhere. Only its original
+// submitter counts the outcome, even if the subscriber reloads mid-stream.
+type PendingJob = { id: string; adopted: boolean };
+
+function readJob(key: string): PendingJob | null {
   try {
-    const id = window.sessionStorage.getItem(key);
+    const ownId = window.sessionStorage.getItem(key);
+    const id = ownId ?? window.sessionStorage.getItem('adopted.' + key);
     return id && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
-      ? id
+      ? { id, adopted: ownId === null }
       : null;
   } catch {
     return null;
   }
 }
 
-function writeJob(key: string, jobId: string | null) {
+function writeJob(key: string, job: PendingJob | null) {
   try {
-    if (jobId) window.sessionStorage.setItem(key, jobId);
+    if (job && !job.adopted) window.sessionStorage.setItem(key, job.id);
     else window.sessionStorage.removeItem(key);
+    if (job?.adopted) window.sessionStorage.setItem('adopted.' + key, job.id);
+    else window.sessionStorage.removeItem('adopted.' + key);
   } catch {
     // Browsers can deny storage. The active tab retains its own in-memory ID.
   }
@@ -63,7 +71,7 @@ function canReconnect(error: unknown) {
 async function streamCourse(
   payload: CourseCreateRequest | undefined,
   pendingId: string | null,
-  remember: (jobId: string) => void,
+  remember: (job: PendingJob) => void,
   onConditionsIgnored: () => void,
   callbacks: CourseStreamCallbacks,
   signal: AbortSignal,
@@ -77,7 +85,8 @@ async function streamCourse(
   if (jobId && payload) onConditionsIgnored();
   if (payload && !jobId) {
     jobId = crypto.randomUUID();
-    remember(jobId);
+    remember({ id: jobId, adopted: false });
+    trackEvent('course_generation_start');
     try {
       return await createCourseStreamApi(origin, SESSION, payload, callbacks, {
         signal,
@@ -87,7 +96,8 @@ async function streamCourse(
       if (signal.aborted) throw error;
       if (error instanceof JobAlreadyRunningError) {
         jobId = error.jobId;
-        remember(jobId);
+        remember({ id: jobId, adopted: true });
+        trackEvent('course_generation_resumed');
         onConditionsIgnored();
         if (error.progress?.message) progress = error.progress;
       } else if (!canReconnect(error)) throw error;
@@ -118,6 +128,24 @@ async function streamCourse(
 // A 404 before subscription means the job expired. An SSE error may instead require onboarding.
 class ExpiredJob extends ApiError {}
 
+function generationFailureReason(error: unknown) {
+  if (error instanceof ExpiredJob) return 'job_expired';
+  if (!(error instanceof ApiError)) return 'client_error';
+  switch (error.status) {
+    case 400:
+      return 'invalid_input';
+    case 401:
+    case 403:
+      return 'auth_required';
+    case 404:
+      return 'taste_required';
+    case 426:
+      return 'unsupported_version';
+    default:
+      return error.status >= 500 ? 'server_error' : 'request_error';
+  }
+}
+
 /**
  * @param userId 로그인한 계정. 비로그인 시 네트워크 요청을 시작하지 않습니다.
  * @param onUnauthorized 웹 세션이 만료됐을 때 실행할 처리기.
@@ -139,7 +167,8 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
   const listRequest = useRef(0);
   const detailRequest = useRef(0);
   const stream = useRef<AbortController | null>(null);
-  const pending = useRef<string | null>(null);
+  const pending = useRef<PendingJob | null>(null);
+  const unopenedResult = useRef<string | null>(null);
   const previousJobKey = useRef<string | null>(null);
   const jobKey = 'yeolo.course.job.' + userId;
   const unauthorized = useRef(onUnauthorized);
@@ -189,7 +218,14 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
           SESSION,
           id,
         );
-        if (request === detailRequest.current) setCourse(data);
+        if (request !== detailRequest.current) return;
+        setCourse(data);
+        if (unopenedResult.current === id) {
+          unopenedResult.current = null;
+          trackEvent('course_result_opened', {
+            entry_source: 'generation_screen',
+          });
+        }
       } catch (error) {
         if (request !== detailRequest.current) return;
         if (error instanceof ApiError && error.status === 401)
@@ -210,6 +246,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
 
   const clearCourse = useCallback(() => {
     detailRequest.current++;
+    unopenedResult.current = null;
     stream.current?.abort();
     stream.current = null;
     useCourseStore.getState().resetCourseState();
@@ -227,6 +264,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
       const { signal } = controller;
       stream.current = controller;
       detailRequest.current++;
+      unopenedResult.current = null;
       setCourse(null);
       setDetailError(null);
       setNeedsPreference(false);
@@ -234,10 +272,10 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
       setCanResume(false);
       setConditionsIgnored(false);
 
-      const remember = (id: string | null) => {
+      const remember = (job: PendingJob | null) => {
         if (signal.aborted) return;
-        pending.current = id;
-        writeJob(jobKey, id);
+        pending.current = job;
+        writeJob(jobKey, job);
       };
 
       const id = await useCourseStore
@@ -246,7 +284,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
           try {
             return await streamCourse(
               payload,
-              pending.current,
+              pending.current?.id ?? null,
               remember,
               () => setConditionsIgnored(true),
               callbacks,
@@ -271,8 +309,14 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
               error instanceof ApiError &&
               error.status === 401 &&
               !payload
-            ))
+            )) {
+              if (pending.current && !pending.current.adopted) {
+                trackEvent('course_generation_failed', {
+                  failure_reason: generationFailureReason(error),
+                });
+              }
               remember(null);
+            }
             throw error;
           }
         }, signal);
@@ -283,6 +327,9 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
         if (useCourseStore.getState().errorCode === 401) unauthorized.current();
         return;
       }
+      if (pending.current && !pending.current.adopted)
+        trackEvent('course_generation_complete');
+      unopenedResult.current = id;
       remember(null);
       void refreshList();
       void openCourse(id);

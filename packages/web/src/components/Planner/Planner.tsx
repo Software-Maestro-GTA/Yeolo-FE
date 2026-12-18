@@ -17,6 +17,16 @@ import { Icon } from './controls';
 import { initialDraft, requestFor, takeDraft, saveForLogin } from './trip';
 import './planner.css';
 
+// History API writes do not fire hashchange for the page-view listener.
+function updatePlannerHistory(route: string, action: 'push' | 'replace') {
+  const previous = location.hash;
+  const href = route ? '#' + route : '/';
+  if (action === 'replace') history.replaceState(null, '', href);
+  else history.pushState({ plannerEntry: true }, '', href);
+  if (location.hash !== previous)
+    window.dispatchEvent(new window.Event('hashchange'));
+}
+
 function Art() {
   return (
     <div className='travel-art' aria-hidden='true'>
@@ -147,10 +157,7 @@ export function Planner() {
   const library = route === 'my-courses';
   const sample = examples.find((item) => 'example/' + item.courseId === route);
   function navigate(next: string) {
-    const href = next ? '#' + next : '/';
-    if (next !== route) {
-      history.pushState({ plannerEntry: true }, '', href);
-    }
+    if (next !== route) updatePlannerHistory(next, 'push');
     setRoute(next);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -176,12 +183,14 @@ export function Planner() {
   useEffect(() => {
     const restored = takeDraft();
     if (restored) setDraft(restored.draft);
-    if (new URLSearchParams(location.search).get('login') === 'error') {
-      history.replaceState(null, '', '/');
+    const login = new URLSearchParams(location.search).get('login');
+    if (login === 'success' || login === 'error')
+      updatePlannerHistory('', 'replace');
+    if (login === 'error') {
       setMessage('로그인을 완료하지 못했어요. 다시 시도해 주세요.');
       setDialog('account');
     }
-    if (restored?.library) history.replaceState(null, '', '#my-courses');
+    if (restored?.library) updatePlannerHistory('my-courses', 'replace');
     setRoute(location.hash.slice(1));
     function sync() {
       if (location.hash === '#main-content') return;
@@ -215,7 +224,7 @@ export function Planner() {
   useEffect(() => {
     if (course && requested !== course.courseId) {
       const next = 'course/' + course.courseId;
-      history.pushState({ plannerEntry: true }, '', '#' + next);
+      updatePlannerHistory(next, 'push');
       setRoute(next);
     }
   }, [course, requested]);

@@ -119,7 +119,7 @@ async function login(credentials = tokens, identity = user) {
     code: 'code',
     redirectUri: origin + '/api/' + callback,
   });
-  expect(response.headers.get('location')).toBe(origin + '/');
+  expect(response.headers.get('location')).toBe(origin + '/?login=success');
   const sessionCookie = cookies(response);
   expect(sessionCookie).not.toContain(tokens.refreshToken);
   expect(sessionCookie).not.toContain(tokens.accessToken);
@@ -308,7 +308,7 @@ it('Apple form_post가 사용한 state를 지우고 POST 본문을 재전송하�
     context('apple'),
   );
   expect(callback.status).toBe(303);
-  expect(callback.headers.get('location')).toBe(origin + '/');
+  expect(callback.headers.get('location')).toBe(origin + '/?login=success');
   expect(callback.headers.get('set-cookie')).toContain('Max-Age=0');
 });
 

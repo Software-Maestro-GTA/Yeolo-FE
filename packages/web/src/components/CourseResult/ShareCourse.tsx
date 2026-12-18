@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { ApiError, createShareLinkApi } from '@yeolo/common';
 import Image from 'next/image';
+import { trackEvent } from '@/lib/analytics';
 
 /** 초대 링크를 발급하고 복사 결과를 알립니다. */
 export function ShareCourse({
@@ -29,6 +30,7 @@ export function ShareCourse({
     try {
       let url = manual;
       if (!url) {
+        trackEvent('course_share_started');
         const origin = window.location.origin;
         const { shareToken, shareUrl } = await createShareLinkApi(
           origin,
@@ -39,8 +41,9 @@ export function ShareCourse({
         url = shareToken
           ? `${origin}/invite/${encodeURIComponent(shareToken)}`
           : shareUrl;
+        if (!url) throw new Error();
+        trackEvent('course_share_link_created');
       }
-      if (!url) throw new Error();
       try {
         await navigator.clipboard.writeText(url);
         setCopied(true);
@@ -49,6 +52,7 @@ export function ShareCourse({
         setManual(url);
       }
     } catch (error) {
+      trackEvent('course_share_failed');
       if (error instanceof ApiError && error.status === 401 && onExpired) {
         onExpired();
         return;

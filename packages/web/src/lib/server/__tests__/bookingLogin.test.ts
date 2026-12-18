@@ -115,5 +115,5 @@ it.each(['cancel', 'tamper'])(
 it('외부 경로와 콜백의 예약 표시를 무시하고 기본 홈으로 돌아온다', async () => {
   const { finish } = start('google', 'https://untrusted.test/booking');
   const response = await finish({ from: 'booking', next: '//untrusted.test/' });
-  expect(response.headers.get('location')).toBe(origin + '/');
+  expect(response.headers.get('location')).toBe(origin + '/?login=success');
 });

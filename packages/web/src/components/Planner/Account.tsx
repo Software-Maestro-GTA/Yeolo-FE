@@ -3,7 +3,7 @@
  * @description 서버 세션 확인, 소셜 로그인과 로그아웃, 회원 탈퇴, 최초 MBTI 등록을 지원합니다.
  */
 'use client';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import Image from 'next/image';
 import {
   ApiError,
@@ -11,6 +11,11 @@ import {
   updatePreferencesApi,
 } from '@yeolo/common';
 import { AppleIcon } from '@/components/Icons';
+import { trackEvent } from '@/lib/analytics';
+import {
+  getAnalyticsConsent,
+  isAnalyticsConfigured,
+} from '@/lib/analyticsConsent';
 import { Sheet } from './controls';
 
 interface Session {
@@ -19,6 +24,45 @@ interface Session {
   providers: ('google' | 'apple')[];
 }
 const logoutKey = 'yeolo.session.logout';
+type LoginMethod = Session['providers'][number];
+const loginKey = 'yeolo.analytics.login';
+const loginLifetime = 10 * 60 * 1000;
+
+function startLogin(method: LoginMethod) {
+  if (!isAnalyticsConfigured() || getAnalyticsConsent() !== 'granted') return;
+  if (method !== 'google' && method !== 'apple') return;
+  try {
+    sessionStorage.setItem(
+      loginKey,
+      JSON.stringify({ method, startedAt: Date.now() }),
+    );
+  } catch {
+    // 로그인 자체는 브라우저의 저장소 권한과 무관하게 진행합니다.
+  }
+  trackEvent('auth_start', { method, source: 'login' });
+}
+
+// 홈과 예약 화면이 리디렉션 상태를 주소창에서 지우기 전에 현재 탭의 시도만 소비합니다.
+function takeLoginMethod(): LoginMethod | null {
+  try {
+    const raw = sessionStorage.getItem(loginKey);
+    if (!raw) return null;
+    sessionStorage.removeItem(loginKey);
+    if (!isAnalyticsConfigured() || getAnalyticsConsent() !== 'granted')
+      return null;
+    const { method, startedAt } = JSON.parse(raw);
+    if (method !== 'google' && method !== 'apple') return null;
+    if (!Number.isFinite(startedAt)) return null;
+    const age = Date.now() - startedAt;
+    if (age < 0 || age >= loginLifetime) return null;
+    const status = new URLSearchParams(location.search).get('login');
+    if (status === 'error')
+      trackEvent('auth_failed', { method, source: 'login' });
+    return status === 'success' ? method : null;
+  } catch {
+    return null;
+  }
+}
 
 async function readWebSession(signal: AbortSignal) {
   const res = await fetch('/api/session', {
@@ -37,6 +81,7 @@ export function useSession(onExpired: () => void) {
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  const loginMethod = useRef<LoginMethod | null | undefined>(undefined);
   const clear = useCallback(
     (reason: 'logout' | 'expired' | 'other-tab') => {
       setSession((s) => s && { ...s, user: null, doOnboarding: false });
@@ -58,11 +103,19 @@ export function useSession(onExpired: () => void) {
   const expire = useCallback(() => clear('expired'), [clear]);
   useEffect(() => {
     const controller = new AbortController();
+    if (loginMethod.current === undefined)
+      loginMethod.current = takeLoginMethod();
     setFailed(false);
     void readWebSession(controller.signal)
       .then(({ body, expired }) => {
         if (controller.signal.aborted) return;
         setSession(body);
+        const method = loginMethod.current;
+        loginMethod.current = null;
+        if (method && attempt === 0) {
+          if (!expired && body.user?.userId) trackEvent('login', { method });
+          else trackEvent('auth_failed', { method, source: 'login' });
+        }
         if (expired) expire();
       })
       .catch(() => {
@@ -320,7 +373,16 @@ export function Account({
                     provider +
                     (booking ? '?from=booking' : '')
                   }
-                  onClick={onLogin}>
+                  onClick={(event) => {
+                    onLogin();
+                    if (
+                      !event.metaKey &&
+                      !event.ctrlKey &&
+                      !event.shiftKey &&
+                      !event.altKey
+                    )
+                      startLogin(provider);
+                  }}>
                   {provider === 'google' ? (
                     <>
                       <Image

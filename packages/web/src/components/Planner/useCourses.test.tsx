@@ -3,11 +3,23 @@
  * @description 실제 공통 API를 사용하는 코스 생성·재구독·조회 흐름을 검증합니다.
  * @jest-environment node
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { trackEvent } from '@/lib/analytics';
+import { Planner } from './Planner';
+import { initialDraft, saveForLogin } from './trip';
 import { useCourses } from './useCourses';
+
+jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
+
+const tracked = jest.mocked(trackEvent);
+const generationFunnel = [
+  ['course_generation_start'],
+  ['course_generation_complete'],
+  ['course_result_opened', { entry_source: 'generation_screen' }],
+];
 
 const origin = 'https://yeolo.test';
 const api = origin + '/api/courses';
@@ -61,10 +73,16 @@ beforeAll(() => {
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
+    location: dom.window.location,
+    history: dom.window.history,
+    self: dom.window,
+    sessionStorage: dom.window.sessionStorage,
+    HTMLImageElement: dom.window.HTMLImageElement,
   });
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterEach(() => {
+  tracked.mockClear();
   server.resetHandlers();
   window.sessionStorage.clear();
 });
@@ -81,6 +99,7 @@ it('로그인한 회원의 목록과 선택한 코스 상세를 조회하고 로
   await waitFor(() => expect(result.current.courses).toEqual([summary]));
   await act(() => result.current.openCourse(courseId));
   await waitFor(() => expect(result.current.course).toEqual(course));
+  expect(tracked).not.toHaveBeenCalled();
   rerender({ user: null });
   expect(result.current.course).toBeNull();
   expect(result.current.courses).toEqual([]);
@@ -91,6 +110,53 @@ function stream(text: string) {
     headers: { 'Content-Type': 'text/event-stream' },
   });
 }
+
+function alreadyRunning() {
+  return HttpResponse.json(
+    {
+      status: 409,
+      message: '이미 생성 중',
+      data: {
+        code: 'JOB_ALREADY_RUNNING',
+        jobType: 'COURSE_GENERATION',
+        jobStatus: 'RUNNING',
+        jobId,
+        step: 'GENERATING_ROUTE',
+        message: '동선 정리 중',
+      },
+    },
+    { status: 409 },
+  );
+}
+
+it('로그인 후 보관함과 진행 중이던 코스가 열릴 때 각각 경로 변경을 알린다', async () => {
+  server.use(
+    http.get(origin + '/api/session', () =>
+      HttpResponse.json({
+        user: { userId: 'owner', displayName: null },
+        doOnboarding: false,
+        providers: ['google'],
+      }),
+    ),
+    http.get(origin + '/api/locations/countries', () =>
+      HttpResponse.json({ status: 200, data: { countries: [] } }),
+    ),
+    http.get(api + '/generation/' + jobId + '/events', () => stream(complete)),
+  );
+  saveForLogin(initialDraft, true);
+  sessionStorage.setItem('yeolo.course.job.owner', jobId);
+  const routes: string[] = [];
+  const changed = () => routes.push(location.hash);
+  window.addEventListener('hashchange', changed);
+  try {
+    const ui = render(<Planner />);
+    await ui.findByRole('heading', { name: course.title });
+    expect(routes).toEqual(['#my-courses', '#course/' + courseId]);
+  } finally {
+    window.removeEventListener('hashchange', changed);
+    history.replaceState(null, '', '/');
+  }
+});
 
 it('같은 제출은 한 번만 요청하고 완료된 코스와 목록을 다시 불러온다', async () => {
   const calls = jest.fn();
@@ -123,6 +189,7 @@ it('같은 제출은 한 번만 요청하고 완료된 코스와 목록을 다�
     [input, expect.stringMatching(/^[\da-f-]{36}$/i)],
   ]);
   expect(calls).toHaveBeenCalledTimes(2);
+  expect(tracked.mock.calls).toEqual(generationFunnel);
   expect(window.sessionStorage.length).toBe(0);
 });
 
@@ -130,23 +197,7 @@ it('409 실행 중인 작업은 응답의 ID를 저장한 후 GET으로 재연�
   const reconnect = jest.fn();
   let send!: ReadableStreamDefaultController<Uint8Array>;
   server.use(
-    http.post(api, () =>
-      HttpResponse.json(
-        {
-          status: 409,
-          message: '이미 생성 중',
-          data: {
-            code: 'JOB_ALREADY_RUNNING',
-            jobType: 'COURSE_GENERATION',
-            jobStatus: 'RUNNING',
-            jobId,
-            step: 'GENERATING_ROUTE',
-            message: '동선 정리 중',
-          },
-        },
-        { status: 409 },
-      ),
-    ),
+    http.post(api, alreadyRunning),
     http.get(api + '/generation/:jobId/events', ({ params }) => {
       reconnect(params.jobId, Object.values(window.sessionStorage));
       return new HttpResponse(
@@ -175,6 +226,35 @@ it('409 실행 중인 작업은 응답의 ID를 저장한 후 GET으로 재연�
   await waitFor(() => expect(result.current.course).toEqual(course));
   expect(result.current.conditionsIgnored).toBe(false);
   expect(reconnect.mock.calls).toEqual([[jobId, [jobId]]]);
+  expect(tracked.mock.calls).toEqual([
+    ['course_generation_start'],
+    ['course_generation_resumed'],
+    ['course_result_opened', { entry_source: 'generation_screen' }],
+  ]);
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it('다른 기기에서 시작한 코스는 새로고침 후에도 생성 성과로 중복 집계하지 않는다', async () => {
+  server.use(
+    http.post(api, alreadyRunning),
+    http.get(
+      api + '/generation/' + jobId + '/events',
+      () => HttpResponse.error(),
+      { once: true },
+    ),
+    http.get(api + '/generation/' + jobId + '/events', () => stream(complete)),
+  );
+  const first = renderHook(() => useCourses('owner', jest.fn()));
+  act(() => first.result.current.createCourse(input));
+  await waitFor(() => expect(first.result.current.canResume).toBe(true));
+  first.unmount();
+  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  await waitFor(() => expect(result.current.course).toEqual(course));
+  expect(tracked.mock.calls).toEqual([
+    ['course_generation_start'],
+    ['course_generation_resumed'],
+    ['course_result_opened', { entry_source: 'generation_screen' }],
+  ]);
   expect(window.sessionStorage.length).toBe(0);
 });
 
@@ -197,6 +277,7 @@ it('중단된 스트림은 저장한 키로 복구하고 새로고침할 때 로
   const first = renderHook(() => useCourses('owner', jest.fn()));
   act(() => first.result.current.createCourse(input));
   await waitFor(() => expect(first.result.current.canResume).toBe(true));
+  expect(tracked.mock.calls).toEqual([['course_generation_start']]);
   expect(first.result.current.generating).toBe(false);
   first.unmount();
   const { result, rerender } = renderHook(
@@ -212,6 +293,7 @@ it('중단된 스트림은 저장한 키로 복구하고 새로고침할 때 로
     start.mock.calls[0],
     start.mock.calls[0],
   ]);
+  expect(tracked.mock.calls).toEqual(generationFunnel);
   expect(window.sessionStorage.length).toBe(0);
 });
 
@@ -259,6 +341,12 @@ it('동일 키에 대한 요청 불일치나 최종 실패 이벤트는 새 요�
   expect(result.current.canResume).toBe(false);
   expect(window.sessionStorage.length).toBe(0);
   expect(post).toHaveBeenCalledTimes(2);
+  expect(tracked.mock.calls).toEqual([
+    ['course_generation_start'],
+    ['course_generation_failed', { failure_reason: 'request_error' }],
+    ['course_generation_start'],
+    ['course_generation_failed', { failure_reason: 'server_error' }],
+  ]);
 });
 
 it('401 응답은 웹 로그인 만료를 알린다', async () => {
@@ -306,6 +394,12 @@ it('작업 만료 404와 코스 생성의 성향 미등록 404를 구분한다',
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.needsPreference).toBe(true));
   expect(result.current.errorCode).toBe(404);
+  expect(tracked.mock.calls).toEqual([
+    ['course_generation_start'],
+    ['course_generation_failed', { failure_reason: 'job_expired' }],
+    ['course_generation_start'],
+    ['course_generation_failed', { failure_reason: 'taste_required' }],
+  ]);
   expect(window.sessionStorage.length).toBe(0);
 });
 
@@ -335,6 +429,7 @@ it('진행 메시지를 반영하고 화면을 닫으면 생성 요청을 반복
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.progress).toBe('동선 정리 중'));
   act(() => result.current.clearCourse());
+  expect(tracked.mock.calls).toEqual([['course_generation_start']]);
   expect(result.current.generating).toBe(false);
   expect(result.current.canResume).toBe(true);
   send.close();
@@ -342,6 +437,7 @@ it('진행 메시지를 반영하고 화면을 닫으면 생성 요청을 반복
   await waitFor(() => expect(result.current.course).toEqual(course));
   expect(post).toHaveBeenCalledTimes(1);
   expect(result.current.canResume).toBe(false);
+  expect(tracked.mock.calls).toEqual(generationFunnel);
 });
 
 it('생성한 코스의 상세 조회만 실패한 뒤 그 ID로 재시도한다', async () => {
@@ -371,10 +467,13 @@ it('생성한 코스의 상세 조회만 실패한 뒤 그 ID로 재시도한다
   expect(result.current.needsPreference).toBe(false);
   expect(result.current.canResume).toBe(false);
   expect(result.current.error).toBe('여행 코스를 찾을 수 없습니다.');
+  expect(tracked.mock.calls).toEqual(generationFunnel.slice(0, 2));
   await act(() => result.current.openCourse(courseId));
   expect(result.current.course).toEqual(course);
   expect(result.current.failedCourseId).toBeNull();
   expect(post).toHaveBeenCalledTimes(1);
+  await act(() => result.current.openCourse(courseId));
+  expect(tracked.mock.calls).toEqual(generationFunnel);
 });
 
 it('로그아웃 후 뒤늦게 도착한 상세 응답이 화면을 다시 열지 않는다', async () => {

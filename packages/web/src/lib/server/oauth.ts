@@ -129,7 +129,7 @@ export async function finishLogin(request: NextRequest, provider: string) {
     )
       return error;
     const response = redirect(
-      origin + (booking ? '/booking?login=success' : '/'),
+      origin + (booking ? '/booking?login=success' : '/?login=success'),
     );
     response.cookies.set(expired);
     writeSession(request, response, newSession(data));

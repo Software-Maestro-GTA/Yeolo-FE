@@ -4,10 +4,22 @@
  * @jest-environment node
  */
 import { fireEvent, render, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { trackEvent } from '@/lib/analytics';
+import {
+  getAnalyticsConsent,
+  isAnalyticsConfigured,
+} from '@/lib/analyticsConsent';
 import { Planner } from '../Planner';
+
+jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
+jest.mock('@/lib/analyticsConsent', () => ({
+  getAnalyticsConsent: jest.fn(() => 'granted'),
+  isAnalyticsConfigured: jest.fn(() => true),
+}));
 
 const origin = 'https://yeolo.test';
 const dom = new JSDOM('', { url: origin });
@@ -18,6 +30,9 @@ function clientHeaders({ headers }: Request) {
   return [headers.get('X-Client-Platform'), headers.get('X-App-Version')];
 }
 const server = setupServer(
+  http.get(origin + '/api/locations/countries', () =>
+    HttpResponse.json({ status: 200, data: { countries: [] } }),
+  ),
   http.get(session, ({ request }) => {
     calls(request.method, clientHeaders(request));
     return HttpResponse.json({
@@ -71,6 +86,10 @@ beforeAll(() => {
 afterEach(() => {
   server.resetHandlers();
   calls.mockClear();
+  jest.mocked(trackEvent).mockClear();
+  jest.mocked(getAnalyticsConsent).mockReturnValue('granted');
+  jest.mocked(isAnalyticsConfigured).mockReturnValue(true);
+  history.replaceState(null, '', '/');
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
@@ -78,6 +97,121 @@ afterAll(() => {
   server.close();
   dom.window.close();
 });
+
+async function beginLogin(method: 'google' | 'apple') {
+  server.use(
+    http.get(
+      session,
+      () =>
+        HttpResponse.json({
+          user: null,
+          providers: [method],
+          doOnboarding: false,
+        }),
+      { once: true },
+    ),
+  );
+  const ui = render(<Planner />);
+  fireEvent.click(ui.getByRole('button', { name: '로그인' }));
+  const link = await ui.findByRole('link', { name: /시작하기/ });
+  window.addEventListener('click', (event) => event.preventDefault(), {
+    once: true,
+  });
+  fireEvent.click(link);
+  ui.unmount();
+}
+
+it('OAuth 복귀와 회원 세션이 모두 확인된 경우에만 로그인 성공을 한 번 집계한다', async () => {
+  await beginLogin('google');
+  const events = [['auth_start', { method: 'google', source: 'login' }]];
+  expect(jest.mocked(trackEvent).mock.calls).toEqual(events);
+  expect(JSON.parse(sessionStorage.getItem('yeolo.analytics.login')!)).toEqual({
+    method: 'google',
+    startedAt: expect.any(Number),
+  });
+  history.replaceState(null, '', '/?login=success');
+  const ui = render(
+    <StrictMode>
+      <Planner />
+    </StrictMode>,
+  );
+  await ui.findByText(title);
+  expect(location.search).toBe('');
+  expect(sessionStorage.getItem('yeolo.analytics.login')).toBeNull();
+  ui.unmount();
+  history.replaceState(null, '', '/?login=success');
+  await render(<Planner />).findByText(title);
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ...events,
+    ['login', { method: 'google' }],
+  ]);
+});
+
+it('실패 리디렉션은 기존 로그인 쿠키가 남아 있어도 실패만 기록한다', async () => {
+  await beginLogin('apple');
+  history.replaceState(null, '', '/?login=error');
+  const ui = render(<Planner />);
+  await ui.findByText(title);
+  expect(location.search).toBe('');
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['auth_start', { method: 'apple', source: 'login' }],
+    ['auth_failed', { method: 'apple', source: 'login' }],
+  ]);
+});
+
+it('성공 리디렉션 뒤 회원 세션이 없으면 실패로 기록한다', async () => {
+  await beginLogin('google');
+  server.use(
+    http.get(session, () =>
+      HttpResponse.json({ user: null, providers: ['google'] }),
+    ),
+  );
+  history.replaceState(null, '', '/?login=success');
+  const ui = render(<Planner />);
+  fireEvent.click(ui.getByRole('button', { name: '로그인' }));
+  await ui.findByRole('link', { name: '구글로 시작하기' });
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['auth_start', { method: 'google', source: 'login' }],
+    ['auth_failed', { method: 'google', source: 'login' }],
+  ]);
+});
+
+it.each(['동의 없음', '미설정'])(
+  '%s 상태에서는 인증 추적을 저장하지 않는다',
+  async (condition) => {
+    if (condition === '동의 없음')
+      jest.mocked(getAnalyticsConsent).mockReturnValue('denied');
+    else jest.mocked(isAnalyticsConfigured).mockReturnValue(false);
+    await beginLogin('google');
+    expect(sessionStorage.getItem('yeolo.analytics.login')).toBeNull();
+    expect(trackEvent).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['세션 복원', '10분 경과', '동의 철회'])(
+  '%s 시 이전 시도를 로그인으로 집계하지 않는다',
+  async (condition) => {
+    await beginLogin('google');
+    if (condition !== '세션 복원')
+      history.replaceState(null, '', '/?login=success');
+    if (condition === '동의 철회')
+      jest.mocked(getAnalyticsConsent).mockReturnValue('denied');
+    if (condition === '10분 경과') {
+      const entry = JSON.parse(
+        sessionStorage.getItem('yeolo.analytics.login')!,
+      );
+      sessionStorage.setItem(
+        'yeolo.analytics.login',
+        JSON.stringify({ ...entry, startedAt: Date.now() - 600001 }),
+      );
+    }
+    await render(<Planner />).findByText(title);
+    expect(sessionStorage.getItem('yeolo.analytics.login')).toBeNull();
+    expect(jest.mocked(trackEvent).mock.calls).toEqual([
+      ['auth_start', { method: 'google', source: 'login' }],
+    ]);
+  },
+);
 
 async function openAccount() {
   const ui = render(<Planner />);
