@@ -2,7 +2,14 @@
  * @file NavigationRoot.tsx
  * @description Screen history, session-aware navigation and course progress/result access while using other features.
  */
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Alert,
   BackHandler,
@@ -14,7 +21,12 @@ import {
   StyleSheet,
 } from 'react-native';
 import { QueryClientContext } from '@tanstack/react-query';
-import { logger, useCourseStore, type BookingKind } from '@yeolo/common';
+import {
+  logger,
+  useCourseStore,
+  type BookingKind,
+  type CourseDetail,
+} from '@yeolo/common';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 import { BookingScreen } from '../screens/BookingScreen';
 import type { BookingContext, OpenBooking } from '../services/bookingService';
@@ -36,6 +48,8 @@ import {
 import type { CourseCreateScreenProps } from '../screens/CourseCreateScreen';
 import type { CourseDetailViewState } from '../screens/CourseDetailScreen';
 import { InfoDialog } from '../components/common/InfoDialog';
+import { FirstCourseReview } from '../components/course/FirstCourseReview';
+import { getCourseDetailQueryKey } from '../hooks/queries/useCourseDetailQuery';
 import { CourseGenerationStatusCard } from '../components/course/CourseGenerationStatusCard';
 import { useCourseGenerationProgress } from '../hooks/useCourseGenerationProgress';
 import { COURSE_LIST_QUERY_KEY } from '../hooks/queries/useCourseListQuery';
@@ -89,6 +103,8 @@ interface NavigationState {
   history: NavStep[];
   revision: number;
 }
+
+type ReviewCandidate = { userId: string; courseId: string };
 
 export interface NavigationRootProps {
   initialStep?: NavStep;
@@ -213,6 +229,11 @@ export function NavigationRoot({
   const { step, history, revision } = navigation;
   const startedOnboardingUsers = useRef(new Set<string>());
   const openedGeneratedCourseId = useRef<string | null>(null);
+  const reviewCandidate = useRef<ReviewCandidate | null>(null);
+  const [reviewRequest, setReviewRequest] = useState<ReviewCandidate | null>(
+    null,
+  );
+  const dismissReview = useCallback(() => setReviewRequest(null), []);
   const onboardingUserId =
     auth?.isAuthenticated &&
     !auth.isLoading &&
@@ -251,6 +272,7 @@ export function NavigationRoot({
   // The ref advances synchronously so double taps and callbacks from an old
   // screen cannot append history or navigate after that screen has closed.
   const commitNavigation = (nextStep: NavStep, nextHistory: NavStep[]) => {
+    dismissReview();
     setShowCourseInterruptionNotice(false);
     const next = {
       step: nextStep,
@@ -278,6 +300,20 @@ export function NavigationRoot({
         ? rootStep()
         : previous || rootStep();
     commitNavigation(target, history.slice(0, -1));
+    if (step === NAV_STEPS.COURSE_DETAIL && reviewCandidate.current) {
+      const candidate = reviewCandidate.current;
+      reviewCandidate.current = null;
+      const detail = queryClient?.getQueryData<CourseDetail>(
+        getCourseDetailQueryKey(selectedCourseId),
+      );
+      if (
+        candidate.courseId === selectedCourseId &&
+        candidate.userId === authRef.current?.user?.userId &&
+        detail?.courseId === selectedCourseId &&
+        detail.userId === candidate.userId
+      )
+        setReviewRequest(candidate);
+    }
   };
 
   const navigateTo = (
@@ -325,11 +361,24 @@ export function NavigationRoot({
     navigateTo(NAV_STEPS.HOME);
   };
 
+  const openGeneratedResult = (courseId: string, userId?: string) => {
+    const recent = authRef.current?.recentCourseId;
+    reviewCandidate.current =
+      userId && (!recent || recent === courseId) ? { userId, courseId } : null;
+    setSelectedCourseId(courseId);
+  };
+
+  const openSavedCourse = (courseId: string) => {
+    reviewCandidate.current = null;
+    setSelectedCourseId(courseId);
+    navigateTo(NAV_STEPS.COURSE_DETAIL);
+  };
+
   const selectGeneratedCourse = (
     courseId: string,
     entrySource: 'generation_screen' | 'status_card',
   ) => {
-    setSelectedCourseId(courseId);
+    openGeneratedResult(courseId, recoveryUserId);
     if (openedGeneratedCourseId.current === courseId) return;
     openedGeneratedCourseId.current = courseId;
     void appAnalyticsTracker.logEvent('course_result_opened', {
@@ -418,6 +467,7 @@ export function NavigationRoot({
     if (wasAuthenticated && !auth?.isAuthenticated) {
       useCourseStore.getState().resetCourseState();
       openedGeneratedCourseId.current = null;
+      reviewCandidate.current = null;
       setGenerationSession(null);
       setShowGenerationStatus(false);
       setSelectedCourseId('');
@@ -899,10 +949,7 @@ export function NavigationRoot({
                 );
               }}
               onBack={() => navigateTo(NAV_STEPS.HOME)}
-              onSelectCourse={(courseId) => {
-                setSelectedCourseId(courseId);
-                navigateTo(NAV_STEPS.COURSE_DETAIL);
-              }}
+              onSelectCourse={openSavedCourse}
               onCreateCourse={() => {
                 if (auth?.hasCompletedOnboarding === false) {
                   navigateTo(NAV_STEPS.PHOTO);
@@ -1050,10 +1097,7 @@ export function NavigationRoot({
                 }
               }}
               onNavigateToPhotoConsent={() => navigateTo(NAV_STEPS.PHOTO)}
-              onSelectCourse={(courseId) => {
-                setSelectedCourseId(courseId);
-                navigateTo(NAV_STEPS.COURSE_DETAIL);
-              }}
+              onSelectCourse={openSavedCourse}
             />
           </MainLayout>
         );
@@ -1099,6 +1143,9 @@ export function NavigationRoot({
             onDismiss={() => setShowGenerationStatus(false)}
           />
         )}
+      {reviewRequest && reviewRequest.userId === recoveryUserId && (
+        <FirstCourseReview {...reviewRequest} onDismiss={dismissReview} />
+      )}
       <InfoDialog
         visible={showCourseInterruptionNotice && step === NAV_STEPS.HOME}
         testID='course-interruption-notice'

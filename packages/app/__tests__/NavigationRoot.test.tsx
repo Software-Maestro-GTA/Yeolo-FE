@@ -10,7 +10,12 @@ import {
   type RemoteMessage,
 } from '@react-native-firebase/messaging';
 import { useCourseStore } from '@yeolo/common';
-import { BackHandler, Platform, PanResponder } from 'react-native';
+import { BackHandler, Linking, Platform, PanResponder } from 'react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as StoreReview from 'expo-store-review';
+import { getCourseDetailQueryKey } from '../src/hooks/queries/useCourseDetailQuery';
+import { getCourseListQueryKey } from '../src/hooks/queries/useCourseListQuery';
+import { APP_CONFIG } from '../src/constants/config';
 import { fireEvent, waitFor, act } from '@testing-library/react-native';
 import {
   NavigationRoot,
@@ -209,6 +214,146 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
     login: jest.fn(),
     logout: jest.fn(),
   };
+
+  describe('첫 코스 후기 요청', () => {
+    const courseId = 'course-123';
+    const userId = 'review-account';
+    const course = { courseId, userId };
+    let client: QueryClient;
+    beforeEach(() => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+      client = new QueryClient();
+      client.setQueryData(getCourseDetailQueryKey(courseId), course);
+      client.setQueryData(getCourseListQueryKey(userId), [course]);
+    });
+    afterEach(async () => {
+      client.clear();
+      await AsyncStorage.clear();
+      jest.restoreAllMocks();
+      jest.clearAllMocks();
+    });
+    const mount = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <AuthContext.Provider
+            value={{ ...mockAuthContext, user: { userId } } as any}>
+            <NavigationRoot />
+          </AuthContext.Provider>
+        </QueryClientProvider>,
+      );
+    async function complete() {
+      const ui = await mount();
+      await fireEvent.press(ui.getByText(/^Create Course$/i));
+      await fireEvent.press(ui.getByText(/^Generate Course$/i));
+      await fireEvent.press(ui.getByText(/^Complete Course Generation$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      return ui;
+    }
+    it('뒤로가면 이전 화면에서 후기 작성을 선택하고 스토어 열기에 실패하면 다시 시도한다', async () => {
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.getByText(/^Create Course$/i)).toBeTruthy();
+      await ui.findByText(/별점과 후기/);
+      expect(Linking.openURL).not.toHaveBeenCalled();
+      jest
+        .mocked(Linking.openURL)
+        .mockRejectedValueOnce(new Error('unavailable'));
+      await fireEvent.press(ui.getByText('Play 스토어로 이동'));
+      await ui.findByText(/스토어를 열지 못했어요/);
+      await fireEvent.press(ui.getByText('Play 스토어로 이동'));
+      expect(Linking.openURL).toHaveBeenCalledWith(APP_CONFIG.PLAY_STORE_URL);
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+    });
+    it('시스템 뒤로가기로도 안내하고 건너뛴 뒤 다시 실행해도 반복하지 않는다', async () => {
+      const back = jest.spyOn(BackHandler, 'addEventListener');
+      const ui = await complete();
+      const handler = back.mock.calls
+        .filter(([event]) => event === 'hardwareBackPress')
+        .at(-1)![1];
+      await act(async () => {
+        expect(handler({} as never)).toBe(true);
+      });
+      await fireEvent.press(await ui.findByText('건너뛰기'));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      await ui.unmount();
+      const next = await complete();
+      await fireEvent.press(next.getByText(/^Detail Back$/i));
+      expect(next.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('보관함에서 연 코스와 두 번째 코스에는 안내하지 않는다', async () => {
+      const saved = await mount();
+      await fireEvent.press(saved.getByText(/^Go to Explore$/i));
+      await fireEvent.press(saved.getByText(/^Select Course$/i));
+      await fireEvent.press(saved.getByText(/^Detail Back$/i));
+      expect(saved.queryByTestId('first-course-review')).toBeNull();
+      await saved.unmount();
+      client.setQueryData(getCourseListQueryKey(userId), [
+        course,
+        { courseId: 'old' },
+      ]);
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('상세를 읽지 못하면 안내를 건너뛴다', async () => {
+      client.removeQueries({ queryKey: getCourseDetailQueryKey(courseId) });
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+    });
+    it('다른 계정의 결과에는 후기 요청을 띄우지 않는다', async () => {
+      client.setQueryData(getCourseDetailQueryKey(courseId), {
+        ...course,
+        userId: 'other',
+      });
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('생성 상태 카드에서 결과를 확인한 뒤에도 안내를 닫을 수 있다', async () => {
+      const ui = await mount();
+      await fireEvent.press(ui.getByText(/^Create Course$/i));
+      await fireEvent.press(ui.getByText(/^Generate Course$/i));
+      await fireEvent.press(ui.getByText(/^Leave Course Generation$/i));
+      await act(async () => useCourseStore.getState().setComplete(courseId));
+      await fireEvent.press(ui.getByTestId('course-generation-status-action'));
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      await fireEvent.press(
+        await ui.findByTestId('first-course-review-backdrop', {
+          includeHiddenElements: true,
+        }),
+      );
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('iOS 시스템 리뷰를 지원하지 않을 때는 복귀만 한다', async () => {
+      jest.replaceProperty(Platform, 'OS', 'ios');
+      jest.mocked(StoreReview.isAvailableAsync).mockResolvedValueOnce(false);
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      await waitFor(() =>
+        expect(StoreReview.isAvailableAsync).toHaveBeenCalledTimes(1),
+      );
+      expect(StoreReview.requestReview).not.toHaveBeenCalled();
+      expect(ui.getByText(/^Create Course$/i)).toBeTruthy();
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('iOS에서는 시스템 리뷰만 요청한다', async () => {
+      jest.replaceProperty(Platform, 'OS', 'ios');
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      await waitFor(() =>
+        expect(StoreReview.requestReview).toHaveBeenCalledTimes(1),
+      );
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+  });
 
   describe('course completion push', () => {
     const userId = 'push-account';

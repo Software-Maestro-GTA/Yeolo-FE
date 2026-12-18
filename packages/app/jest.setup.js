@@ -25,6 +25,11 @@ jest.mock('@react-native-firebase/messaging', () => ({
 
 jest.mock('expo-crypto', () => ({ randomUUID: require('crypto').randomUUID }));
 
+jest.mock('expo-store-review', () => ({
+  isAvailableAsync: jest.fn().mockResolvedValue(true),
+  requestReview: jest.fn().mockResolvedValue(undefined),
+}));
+
 // Native decoding and cache hits are verified in the simulator, not by Jest.
 jest.mock('expo-video', () => {
   const React = require('react');

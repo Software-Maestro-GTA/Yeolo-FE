@@ -7,6 +7,14 @@
  * UI Latest Design String Constants (Extracted from Figma UI)
  */
 export const UI_STRINGS = {
+  FIRST_COURSE_REVIEW: {
+    TITLE: '첫 여행 코스는 어떠셨나요?',
+    MESSAGE:
+      'Play 스토어에서 여로에 별점과 후기를 남겨 주세요. 보내 주신 의견을 바탕으로 코스 추천을 개선할게요.',
+    OPEN_STORE: 'Play 스토어로 이동',
+    SKIP: '건너뛰기',
+    ERROR: '스토어를 열지 못했어요. 다시 시도해 주세요.',
+  },
   APP_UPDATE: {
     TITLE: '앱 업데이트가 필요해요',
     MESSAGE:
