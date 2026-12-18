@@ -5,9 +5,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MyRealTripError,
+  type BookingKind,
   type BookingHotelPage,
   type BookingProduct,
 } from '@yeolo/common';
+import { trackEvent, trackOutbound } from '@/lib/analytics';
+import type { BookingSource } from './links';
 import {
   client,
   errorText,
@@ -15,6 +18,7 @@ import {
   hotelQuery,
   invalidInput,
   searchProducts,
+  SelectionError,
   type Draft,
   type ProductQuery,
 } from './search';
@@ -24,9 +28,15 @@ type Action = 'search' | 'more' | 'link';
 interface Props {
   onExpired: () => void;
   openPartner: (url: string) => void;
+  booking: {
+    booking_kind: BookingKind;
+    entry_source: BookingSource | 'unknown';
+  };
 }
 
-export function useBookingSearch({ onExpired, openPartner }: Props) {
+/** @returns 검색 요청, 첫 페이지 결과와 검증된 제휴 링크 이동을 관리하는 상태와 핸들러. */
+export function useBookingSearch({ onExpired, openPartner, booking }: Props) {
+  const searchParams = { ...booking, search_mode: 'manual' };
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState('');
@@ -54,12 +64,40 @@ export function useBookingSearch({ onExpired, openPartner }: Props) {
       await work(controller.signal);
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (action === 'search') {
+        trackEvent('booking_search_result', {
+          ...searchParams,
+          outcome: error instanceof SelectionError ? error.outcome : 'failure',
+        });
+      }
       if (error instanceof MyRealTripError && error.status === 401) onExpired();
       else setError(errorText(error));
     } finally {
       if (active.current === controller) {
         active.current = null;
         setBusy(null);
+      }
+    }
+  }
+
+  async function follow(
+    url: string,
+    linkType: 'product' | 'flight_results',
+    signal: AbortSignal,
+  ) {
+    // 전송 대기 중에 탭을 바꾸거나 검색 조건을 수정하면 이전 링크를 열지 않습니다.
+    await new Promise<void>((resolve) => {
+      trackOutbound(
+        'booking_partner_opened',
+        { ...booking, link_type: linkType },
+        resolve,
+      );
+    });
+    if (!signal.aborted) {
+      try {
+        openPartner(url);
+      } catch (error) {
+        setError(errorText(error));
       }
     }
   }
@@ -74,6 +112,13 @@ export function useBookingSearch({ onExpired, openPartner }: Props) {
           products.set(item.productUrl, item);
       for (const item of next.items) products.set(item.productUrl, item);
       setResult({ ...next, query, items: Array.from(products.values()) });
+      if (number === 1) {
+        trackEvent('booking_search_result', {
+          ...searchParams,
+          outcome: products.size ? 'success' : 'empty',
+          result_count: products.size,
+        });
+      }
     });
   }
   function search(draft: Draft) {
@@ -85,9 +130,15 @@ export function useBookingSearch({ onExpired, openPartner }: Props) {
       return;
     }
     void run('search', async (signal) => {
+      trackEvent('booking_search_started', searchParams);
       if (draft.kind === 'flight') {
         const url = await flightLink(draft, signal);
-        if (!signal.aborted) openPartner(url);
+        if (signal.aborted) return;
+        trackEvent('booking_search_result', {
+          ...searchParams,
+          outcome: 'success',
+        });
+        await follow(url, 'flight_results', signal);
       } else {
         const query =
           draft.kind === 'hotel'
@@ -103,8 +154,9 @@ export function useBookingSearch({ onExpired, openPartner }: Props) {
   }
   function book(product: BookingProduct) {
     void run('link', async (signal) => {
+      trackEvent('booking_product_selected', booking);
       const url = await client().createLink(product.productUrl, signal);
-      if (!signal.aborted) openPartner(url);
+      if (!signal.aborted) await follow(url, 'product', signal);
     });
   }
   return { busy, result, error, clear, more, search, book };

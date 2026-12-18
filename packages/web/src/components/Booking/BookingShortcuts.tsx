@@ -34,7 +34,7 @@ export function BookingShortcuts({
         <Link
           key={type}
           className='booking-shortcut'
-          href={bookingHref(type, context)}
+          href={bookingHref(type, context, course ? 'course_detail' : 'home')}
           prefetch={false}>
           {course ? (
             <Image

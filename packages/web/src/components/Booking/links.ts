@@ -1,6 +1,6 @@
 /**
  * @file links.ts
- * @description 예약 화면과 코스 사이에서 여행 조건만 전달합니다.
+ * @description 예약 화면에 여행 조건과 진입 경로를 전달하고 허용된 값을 복원합니다.
  */
 import {
   isBookingDate,
@@ -8,9 +8,16 @@ import {
   type BookingContext,
 } from '@yeolo/common';
 
-/** 코스 ID나 개인 프로필을 전달하지 않고 탭과 검색 조건만 지정합니다. */
-export function bookingHref(kind: BookingKind, context: BookingContext = {}) {
+export type BookingSource = 'home' | 'course_detail';
+
+/** @returns 코스 ID나 개인 프로필을 제외한 예약 탭, 검색 조건, 진입 경로 URL. */
+export function bookingHref(
+  kind: BookingKind,
+  context: BookingContext = {},
+  source?: BookingSource,
+) {
   const params = new URLSearchParams({ type: kind });
+  if (source) params.set('source', source);
   const { keyword, country, arrivalAirportName, startDate, endDate } = context;
   if (keyword) params.set('city', keyword);
   if (country) params.set('country', country);
@@ -24,9 +31,11 @@ export function bookingHref(kind: BookingKind, context: BookingContext = {}) {
 export function parseBooking(params: URLSearchParams): {
   kind: BookingKind;
   context: BookingContext;
+  source?: BookingSource;
 } {
   const value = (key: string) => params.get(key)?.trim().slice(0, 100) || '';
   const type = value('type');
+  const source = params.get('source');
   const start = value('start');
   const end = value('end');
   const context: BookingContext = {};
@@ -40,5 +49,7 @@ export function parseBooking(params: URLSearchParams): {
   return {
     kind: type === 'hotel' || type === 'ticket' ? type : 'flight',
     context,
+    source:
+      source === 'home' || source === 'course_detail' ? source : undefined,
   };
 }

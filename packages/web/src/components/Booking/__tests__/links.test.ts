@@ -12,15 +12,22 @@ it('예약 탭과 한국어 코스 조건을 보존한다', () => {
     startDate: '2099-12-30',
     endDate: '2100-01-02',
   };
-  const url = new URL(bookingHref('hotel', context), 'https://yeolo.test');
+  const url = new URL(
+    bookingHref('hotel', context, 'course_detail'),
+    'https://yeolo.test',
+  );
   expect(url.pathname).toBe('/booking');
-  expect(parseBooking(url.searchParams)).toEqual({ kind: 'hotel', context });
+  expect(parseBooking(url.searchParams)).toEqual({
+    kind: 'hotel',
+    context,
+    source: 'course_detail',
+  });
   expect(bookingHref('flight')).toBe('/booking?type=flight');
 });
 
 it('잘못된 탭과 날짜 및 외부 이동 주소를 무시한다', () => {
   const params = new URLSearchParams(
-    'type=test&start=2000-01-01&end=bad&url=https://example.com',
+    'type=test&start=2000-01-01&end=bad&url=https://example.com&source=unsafe',
   );
   expect(parseBooking(params)).toEqual({ kind: 'flight', context: {} });
 });

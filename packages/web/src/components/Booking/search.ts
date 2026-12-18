@@ -12,7 +12,7 @@ import {
   type BookingAirport,
   type BookingHotelQuery,
 } from '@yeolo/common';
-import { bookingHref, parseBooking } from './links';
+import { bookingHref, parseBooking, type BookingSource } from './links';
 
 export type Choice = {
   text: string;
@@ -23,6 +23,7 @@ export type Choice = {
 export type SearchArea = 'departure' | 'arrival' | 'region';
 export type Draft = {
   kind: BookingKind;
+  source?: BookingSource;
   departure: Choice;
   arrival: Choice;
   region: Choice;
@@ -36,10 +37,16 @@ export type Draft = {
 export type ProductQuery = BookingHotelQuery | string;
 export const client = () => createMyRealTripClient(window.location.origin);
 
-export function initialDraft(kind: BookingKind, trip: BookingContext): Draft {
+/** @returns 진입한 탭과 여행 조건으로 채운 예약 검색 양식. */
+export function initialDraft(
+  kind: BookingKind,
+  trip: BookingContext,
+  source?: BookingSource,
+): Draft {
   const city = trip.keyword || '';
   return {
     kind,
+    source,
     trip,
     departure: { text: '인천' },
     arrival: { text: trip.arrivalAirportName || city },
@@ -97,7 +104,14 @@ export async function choices(
   return (await client().searchAirports(keyword, signal)).map(airportChoice);
 }
 
-export class SelectionError extends Error {}
+export class SelectionError extends Error {
+  constructor(
+    message: string,
+    readonly outcome: 'empty' | 'failure' = 'failure',
+  ) {
+    super(message);
+  }
+}
 
 /** 인천 출발과 코스에서 제공한 도착 공항은 앱과 같은 우선순위를 적용합니다. */
 async function airportCode(
@@ -107,6 +121,7 @@ async function airportCode(
 ) {
   const { code, text } = d[area];
   if (code) return code;
+  let outcome: 'empty' | 'failure' = 'empty';
   if (
     area === 'arrival' &&
     d.trip.arrivalAirportName &&
@@ -123,10 +138,12 @@ async function airportCode(
     );
     if (exact?.code) return exact.code;
     if (list.length === 1 && list[0].code) return list[0].code;
+    if (list.length) outcome = 'failure';
   }
   throw new SelectionError(
     (area === 'departure' ? '출발' : '도착') +
       ' 공항을 검색 목록에서 선택해 주세요.',
+    outcome,
   );
 }
 export async function flightLink(d: Draft, signal: AbortSignal) {
@@ -159,9 +176,12 @@ export async function hotelQuery(
         : exact.length === 1
           ? exact[0].regionId
           : undefined;
+    if (id == null)
+      throw new SelectionError(
+        '숙박할 지역을 검색 목록에서 선택해 주세요.',
+        list.length ? 'failure' : 'empty',
+      );
   }
-  if (id == null)
-    throw new SelectionError('숙박할 지역을 검색 목록에서 선택해 주세요.');
   return {
     regionId: id,
     checkIn: d.start,
@@ -196,7 +216,11 @@ const key = 'yeolo.booking.draft';
 export function saveBooking(d: Draft) {
   try {
     const params = new URL(
-      bookingHref(d.kind, { ...d.trip, startDate: d.start, endDate: d.end }),
+      bookingHref(
+        d.kind,
+        { ...d.trip, startDate: d.start, endDate: d.end },
+        d.source,
+      ),
       window.location.origin,
     ).searchParams;
     params.set('from', d.departure.text);
@@ -216,8 +240,8 @@ export function takeBooking() {
     sessionStorage.removeItem(key);
     if (!saved) return;
     const params = new URLSearchParams(saved);
-    const { kind, context } = parseBooking(params);
-    const fields = initialDraft(kind, context);
+    const { kind, context, source } = parseBooking(params);
+    const fields = initialDraft(kind, context, source);
     const get = (name: string) => params.get(name)?.slice(0, 100) ?? '';
     fields.departure.text = get('from');
     fields.arrival.text = get('to');

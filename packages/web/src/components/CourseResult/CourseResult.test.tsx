@@ -162,6 +162,7 @@ it('총 예상 경비 아래의 예약 링크에 코스의 여행지, 공항과 
     expect(url.pathname).toBe('/booking');
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       type,
+      source: 'course_detail',
       city: '도쿄',
       country: '일본',
       start: course.startDate,

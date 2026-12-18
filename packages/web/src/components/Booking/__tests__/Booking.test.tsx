@@ -6,7 +6,13 @@
 import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { trackEvent, trackOutbound } from '@/lib/analytics';
 import { Booking } from '../Booking';
+
+jest.mock('@/lib/analytics', () => ({
+  trackEvent: jest.fn(),
+  trackOutbound: jest.fn((_name, _params, navigate) => navigate()),
+}));
 
 const dom = new JSDOM('', { url: 'https://yeolo.test/booking' });
 // React DOM이 change 이벤트 지원 여부를 검사하기 전에 브라우저 환경을 연결한다.
@@ -14,8 +20,9 @@ Object.assign(globalThis, {
   window: dom.window,
   document: dom.window.document,
 });
-const { fireEvent, render, waitFor } =
-  require('@testing-library/react') as typeof import('@testing-library/react');
+const { act, fireEvent, render, waitFor } = jest.requireActual<
+  typeof import('@testing-library/react')
+>('@testing-library/react');
 const origin = dom.window.location.origin;
 const api = origin + '/api/myrealtrip/';
 const session = origin + '/api/session';
@@ -78,6 +85,7 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterEach(() => {
+  jest.clearAllMocks();
   server.resetHandlers();
   window.sessionStorage.clear();
   window.localStorage.clear();
@@ -98,7 +106,12 @@ it('코스의 공항과 기간, 선택한 인원으로 왕복 항공권을 연�
     }),
   );
   const ui = render(
-    <Booking kind='flight' context={context} openPartner={open} />,
+    <Booking
+      kind='flight'
+      context={context}
+      source='course_detail'
+      openPartner={open}
+    />,
   );
   await ui.findByText('내 계정');
   fireEvent.click(ui.getByRole('button', { name: '성인 추가' }));
@@ -117,6 +130,18 @@ it('코스의 공항과 기간, 선택한 인원으로 왕복 항공권을 연�
       },
     ],
   ]);
+  const booking = { booking_kind: 'flight', entry_source: 'course_detail' };
+  const search = { ...booking, search_mode: 'manual' };
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['booking_open', booking],
+    ['booking_search_started', search],
+    ['booking_search_result', { ...search, outcome: 'success' }],
+  ]);
+  expect(trackOutbound).toHaveBeenCalledWith(
+    'booking_partner_opened',
+    { ...booking, link_type: 'flight_results' },
+    expect.any(Function),
+  );
 });
 
 it('국내 숙박 지역과 체크인·체크아웃으로 조회하고 비어 있는 결과를 안내한다', async () => {
@@ -144,6 +169,14 @@ it('국내 숙박 지역과 체크인·체크아웃으로 조회하고 비어 �
   fireEvent.click(ui.getByRole('button', { name: '호텔 검색' }));
   expect(ui.getByRole('alert').textContent).toContain('체크인');
   expect(search).toHaveBeenCalledTimes(1);
+  expect(trackEvent).toHaveBeenCalledTimes(3);
+  expect(trackEvent).toHaveBeenLastCalledWith('booking_search_result', {
+    booking_kind: 'hotel',
+    entry_source: 'unknown',
+    search_mode: 'manual',
+    outcome: 'empty',
+    result_count: 0,
+  });
 });
 
 it('티켓을 더 불러올 때 중복을 제거하고 선택 시에만 검증된 제휴 링크를 연다', async () => {
@@ -187,6 +220,22 @@ it('티켓을 더 불러올 때 중복을 제거하고 선택 시에만 검증�
     expect(open).toHaveBeenCalledWith('https://myrealt.rip/garden'),
   );
   expect(link.mock.calls).toEqual([[{ targetUrl: productUrl }]]);
+  const booking = { booking_kind: 'ticket', entry_source: 'unknown' };
+  const search = { ...booking, search_mode: 'manual' };
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['booking_open', booking],
+    ['booking_search_started', search],
+    [
+      'booking_search_result',
+      { ...search, outcome: 'success', result_count: 1 },
+    ],
+    ['booking_product_selected', booking],
+  ]);
+  expect(trackOutbound).toHaveBeenCalledWith(
+    'booking_partner_opened',
+    { ...booking, link_type: 'product' },
+    expect.any(Function),
+  );
 });
 
 it('제휴 링크 응답의 유사 도메인을 열지 않고 다시 선택할 수 있다', async () => {
@@ -208,9 +257,14 @@ it('제휴 링크 응답의 유사 도메인을 열지 않고 다시 선택할 �
   await ui.findByRole('alert');
   expect(open).not.toHaveBeenCalled();
   expect(ui.getByText(item.itemName)).toBeTruthy();
+  expect(trackOutbound).not.toHaveBeenCalled();
+  expect(trackEvent).toHaveBeenLastCalledWith('booking_product_selected', {
+    booking_kind: 'ticket',
+    entry_source: 'unknown',
+  });
 });
 
-it('비로그인 상태에서는 파트너 API에 접근하지 않고 예약 로그인으로 연결한다', async () => {
+it('로그인 전에는 파트너 API 호출을 막고 로그인 복귀 시 기존 경로와 탭을 중복 집계 없이 유지한다', async () => {
   const calls = jest.fn();
   server.use(
     http.get(session, () =>
@@ -221,13 +275,36 @@ it('비로그인 상태에서는 파트너 API에 접근하지 않고 예약 로
       return denied();
     }),
   );
-  const ui = render(<Booking kind='ticket' context={context} />);
+  const ui = render(<Booking kind='ticket' context={context} source='home' />);
   await ui.findByText('로그인');
   fireEvent.click(ui.getByRole('button', { name: '투어·티켓 검색' }));
   expect((await ui.findByText('구글로 시작하기')).getAttribute('href')).toBe(
     '/api/session/google?from=booking',
   );
   expect(calls).not.toHaveBeenCalled();
+  const google = ui.getByText('구글로 시작하기');
+  google.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(google);
+  ui.unmount();
+  server.resetHandlers();
+  server.use(
+    http.get(api + 'tickets', () =>
+      ok({ items: [], hasMore: false, totalCount: 0, page: 1 }),
+    ),
+  );
+  const restored = render(
+    <Booking kind='flight' context={{}} login='success' />,
+  );
+  await restored.findByText('내 계정');
+  fireEvent.click(restored.getByRole('button', { name: '투어·티켓 검색' }));
+  await restored.findByText(/검색 결과가 없어요/);
+  const booking = { booking_kind: 'ticket', entry_source: 'home' };
+  const search = { ...booking, search_mode: 'manual' };
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['booking_open', booking],
+    ['booking_search_started', search],
+    ['booking_search_result', { ...search, outcome: 'empty', result_count: 0 }],
+  ]);
 });
 
 it('예약 조회 중 세션이 종료되면 재로그인을 안내한다', async () => {
@@ -241,6 +318,31 @@ it('예약 조회 중 세션이 종료되면 재로그인을 안내한다', asyn
   expect(ui.queryByDisplayValue('제주')).toBeNull();
   expect(window.location.search).not.toContain('city');
 });
+
+it.each([
+  ['hotel', '호텔 검색'],
+  ['flight', '항공권 검색'],
+] as const)(
+  '%s 검색에서 공항이나 숙박 지역을 찾지 못하면 빈 결과로 집계한다',
+  async (kind, button) => {
+    const ui = render(
+      <Booking
+        kind={kind}
+        context={{ ...context, keyword: '미등록 지역', arrivalAirportName: '' }}
+      />,
+    );
+    await ui.findByText('내 계정');
+    fireEvent.click(ui.getByRole('button', { name: button }));
+    await ui.findByRole('alert');
+    expect(trackEvent).toHaveBeenLastCalledWith('booking_search_result', {
+      booking_kind: kind,
+      entry_source: 'unknown',
+      search_mode: 'manual',
+      outcome: 'empty',
+    });
+    expect(trackOutbound).not.toHaveBeenCalled();
+  },
+);
 
 it('지역 식별자가 0인 호텔도 조회하고, 한도 초과는 로그아웃 없이 안내한다', async () => {
   const search = jest.fn();
@@ -259,6 +361,12 @@ it('지역 식별자가 0인 호텔도 조회하고, 한도 초과는 로그아�
   expect((await ui.findByRole('alert')).textContent).toContain('요청이 많아요');
   expect(search).toHaveBeenCalledWith('0');
   expect(ui.getByText('내 계정')).toBeTruthy();
+  expect(trackEvent).toHaveBeenLastCalledWith('booking_search_result', {
+    booking_kind: 'hotel',
+    entry_source: 'unknown',
+    search_mode: 'manual',
+    outcome: 'failure',
+  });
 });
 
 it('출발지와 같은 공항은 링크를 만들지 않고 다른 공항을 선택하도록 안내한다', async () => {
@@ -273,5 +381,68 @@ it('출발지와 같은 공항은 링크를 만들지 않고 다른 공항을 �
   await ui.findByText('내 계정');
   fireEvent.click(ui.getByRole('button', { name: '항공권 검색' }));
   expect((await ui.findByRole('alert')).textContent).toContain('달라야');
+  expect(open).not.toHaveBeenCalled();
+  const fallback = ui.getByRole('link', { name: /마이리얼트립에서 직접 찾기/ });
+  fallback.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(fallback);
+  expect(trackEvent).toHaveBeenLastCalledWith('booking_partner_opened', {
+    booking_kind: 'flight',
+    entry_source: 'unknown',
+    link_type: 'partner_home',
+  });
+});
+
+it('탭 전환 시 중단한 요청은 검색 결과로 집계하지 않고 새 탭만 한 번 기록한다', async () => {
+  const started = jest.fn();
+  const aborted = jest.fn();
+  server.use(
+    http.get(api + 'tickets', async ({ request }) => {
+      started();
+      await new Promise<void>((resolve) =>
+        request.signal.addEventListener('abort', () => {
+          aborted();
+          resolve();
+        }),
+      );
+      return HttpResponse.error();
+    }),
+  );
+  const ui = render(<Booking kind='ticket' source='home' context={context} />, {
+    reactStrictMode: true,
+  });
+  await ui.findByText('내 계정');
+  fireEvent.click(ui.getByRole('button', { name: '투어·티켓 검색' }));
+  await waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+  const hotel = ui.getByRole('button', { name: '호텔' });
+  fireEvent.click(hotel);
+  fireEvent.click(hotel);
+  await waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+  const booking = { booking_kind: 'ticket', entry_source: 'home' };
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['booking_open', booking],
+    ['booking_search_started', { ...booking, search_mode: 'manual' }],
+    ['booking_open', { ...booking, booking_kind: 'hotel' }],
+  ]);
+});
+
+it('제휴 이벤트 전송을 기다리는 동안 중복 클릭을 막고 탭 전환 후에는 이전 링크를 열지 않는다', async () => {
+  const open = jest.fn();
+  server.use(
+    http.post(api + 'flights/link', () =>
+      ok({ url: 'https://myrealt.rip/flight' }),
+    ),
+  );
+  jest.mocked(trackOutbound).mockImplementationOnce(() => {});
+  const ui = render(
+    <Booking kind='flight' context={context} openPartner={open} />,
+  );
+  await ui.findByText('내 계정');
+  const button = ui.getByRole('button', { name: '항공권 검색' });
+  fireEvent.click(button);
+  await waitFor(() => expect(trackOutbound).toHaveBeenCalledTimes(1));
+  expect(button).toBeDisabled();
+  fireEvent.click(ui.getByRole('button', { name: '호텔' }));
+  const navigate = jest.mocked(trackOutbound).mock.calls[0][2];
+  await act(async () => navigate());
   expect(open).not.toHaveBeenCalled();
 });

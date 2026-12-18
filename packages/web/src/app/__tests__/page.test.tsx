@@ -37,7 +37,7 @@ it('홈에서 예약 종류를 바로 고르고 선택한 여행지를 예약 �
   for (const [name, type] of kinds) {
     expect(screen.getByRole('link', { name })).toHaveAttribute(
       'href',
-      '/booking?type=' + type,
+      '/booking?type=' + type + '&source=home',
     );
   }
   fireEvent.click(screen.getByRole('button', { name: '도쿄' }));
@@ -46,6 +46,7 @@ it('홈에서 예약 종류를 바로 고르고 선택한 여행지를 예약 �
     const url = new URL(link.getAttribute('href')!, window.location.origin);
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       type,
+      source: 'home',
       country: '일본',
       city: '도쿄',
     });

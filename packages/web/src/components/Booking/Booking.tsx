@@ -14,12 +14,13 @@ import {
 import { Header } from '@/components/Header';
 import { Account, useSession } from '@/components/Planner/Account';
 import { Icon } from '@/components/Planner/controls';
+import { trackEvent } from '@/lib/analytics';
 import { PlaceField } from './PlaceField';
 import { TicketCoupons } from './TicketCoupons';
 import { Results } from './Results';
 import { initialDraft, saveBooking, takeBooking, type Draft } from './search';
 import { useBookingSearch } from './useBookingSearch';
-import { bookingHref, parseBooking } from './links';
+import { bookingHref, parseBooking, type BookingSource } from './links';
 import '../Planner/planner.css';
 import './booking.css';
 
@@ -190,6 +191,7 @@ function Ideas({
 interface Props {
   kind: BookingKind;
   context: BookingContext;
+  source?: BookingSource;
   login?: 'success' | 'error';
   openPartner?: (url: string) => void;
 }
@@ -199,15 +201,22 @@ const navigate = (url: string) => window.location.assign(url);
 export function Booking({
   kind: initialKind,
   context,
+  source,
   login,
   openPartner = navigate,
 }: Props) {
-  const [draft, setDraft] = useState(() => initialDraft(initialKind, context));
+  const [draft, setDraft] = useState(() =>
+    initialDraft(initialKind, context, source),
+  );
   const [dialog, setDialog] = useState(false);
   const resetBooking = useCallback(() => {
-    setDraft((previous) => initialDraft(previous.kind, {}));
-    const { kind } = parseBooking(new URLSearchParams(window.location.search));
-    history.replaceState(history.state, '', bookingHref(kind));
+    setDraft((previous) => initialDraft(previous.kind, {}, previous.source));
+    const current = parseBooking(new URLSearchParams(window.location.search));
+    history.replaceState(
+      history.state,
+      '',
+      bookingHref(current.kind, {}, current.source),
+    );
   }, []);
   const promptLogin = useCallback(() => {
     resetBooking();
@@ -219,25 +228,44 @@ export function Booking({
   const { kind } = draft;
   const flight = kind === 'flight';
   const hotel = kind === 'hotel';
-  const restored = useRef(false);
-  const search = useBookingSearch({ onExpired: auth.expire, openPartner });
+  const initialized = useRef(false);
+  const booking = {
+    booking_kind: kind,
+    entry_source: draft.source ?? 'unknown',
+  } as const;
+  const search = useBookingSearch({
+    onExpired: auth.expire,
+    openPartner,
+    booking,
+  });
   const { clear } = search;
 
   useEffect(() => {
-    if (!login || restored.current) return;
-    restored.current = true;
+    if (initialized.current) return;
+    initialized.current = true;
+    if (!login) {
+      trackEvent('booking_open', {
+        booking_kind: initialKind,
+        entry_source: source ?? 'unknown',
+      });
+      return;
+    }
     const saved = takeBooking();
     if (saved) setDraft(saved);
     history.replaceState(
       history.state,
       '',
-      bookingHref(saved?.kind || initialKind, saved?.trip),
+      bookingHref(
+        saved?.kind || initialKind,
+        saved?.trip,
+        saved?.source ?? source,
+      ),
     );
     if (login === 'error') {
       setMessage('로그인을 완료하지 못했어요. 다시 시도해 주세요.');
       setDialog(true);
     }
-  }, [login, initialKind, setMessage]);
+  }, [login, initialKind, source, setMessage]);
   useEffect(() => {
     if (!signedIn) clear();
   }, [signedIn, clear]);
@@ -249,7 +277,12 @@ export function Booking({
   function switchTab(next: BookingKind) {
     if (next === kind) return;
     update({ kind: next });
-    history.replaceState(history.state, '', bookingHref(next, draft.trip));
+    history.replaceState(
+      history.state,
+      '',
+      bookingHref(next, draft.trip, draft.source),
+    );
+    trackEvent('booking_open', { ...booking, booking_kind: next });
   }
   function choose(city: string, country: string) {
     const trip = { keyword: city, country };
@@ -396,6 +429,12 @@ export function Booking({
                       <a
                         href='https://www.myrealtrip.com/'
                         rel='noopener noreferrer'
+                        onClick={() =>
+                          trackEvent('booking_partner_opened', {
+                            ...booking,
+                            link_type: 'partner_home',
+                          })
+                        }
                         target='_blank'>
                         마이리얼트립에서 직접 찾기 ↗
                       </a>
