@@ -21,6 +21,10 @@ packages/web/
 
 ---
 
+## 유입과 전환 분석
+
+웹은 [Firebase Analytics](https://firebase.google.com/docs/analytics/get-started?platform=web) 한 곳으로 이벤트를 보내고 앱과 같은 GA4 속성에서 집계합니다. [분석 설정과 보고서 읽는 법](./ANALYTICS.md)에 운영 설정, 지표 정의와 점검 순서를 정리했습니다.
+
 ## 웹 로그인과 코스 생성
 
 `packages/web/.env.example`을 기준으로 `.env.local`을 설정합니다. 로그인 없이 추천 코스를 열고 날짜와 예산을 선택할 수 있습니다. 국가·도시 검색에는 백엔드 연결이 필요합니다. 로컬에서 Yeolo-BE를 8080 포트에 띄운 경우 `.env.development.local`에 `NEXT_PUBLIC_API_URL=http://localhost:8080`을 설정할 수 있습니다.
