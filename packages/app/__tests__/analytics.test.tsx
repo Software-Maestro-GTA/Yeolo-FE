@@ -3,7 +3,9 @@
  * @description Unit tests for Firebase and Airbridge analytics trackers in @yeolo/app.
  */
 
+import { renderHook } from '@testing-library/react-native';
 import { AppAnalyticsTracker } from '../src/analytics/firebaseTracker';
+import { useGA4ScreenTracking } from '../src/hooks/useGA4ScreenTracking';
 import { AirbridgeAnalyticsTracker } from '../src/analytics/airbridgeTracker';
 import { analyticsService } from '@yeolo/common';
 import {
@@ -35,6 +37,25 @@ describe('App Analytics (@yeolo/app)', () => {
       screen_name: 'HomeScreen',
       screen_class: 'HomeScreenClass',
     });
+  });
+
+  test('같은 화면의 효과 재실행은 제외하고 다른 화면을 거쳐 돌아오면 다시 기록한다', async () => {
+    analyticsService.registerTracker(tracker);
+    const { rerender } = await renderHook(
+      ({ name, screenClass }: { name: string; screenClass?: string }) =>
+        useGA4ScreenTracking(name, screenClass),
+      { initialProps: { name: 'HomeScreen' } },
+    );
+    await rerender({ name: 'HomeScreen', screenClass: 'HomeScreen' });
+    await rerender({ name: 'CourseCreateScreen' });
+    await rerender({ name: 'HomeScreen' });
+    expect(
+      jest.mocked(logEvent).mock.calls.map(([, , params]) => params),
+    ).toEqual([
+      { screen_name: 'HomeScreen', screen_class: 'HomeScreen' },
+      { screen_name: 'CourseCreateScreen', screen_class: 'CourseCreateScreen' },
+      { screen_name: 'HomeScreen', screen_class: 'HomeScreen' },
+    ]);
   });
 
   test('logButtonClick should delegate to modular firebase analytics logEvent with button_click', async () => {

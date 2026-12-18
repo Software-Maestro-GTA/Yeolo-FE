@@ -9,6 +9,7 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import { logEvent } from '@react-native-firebase/analytics';
 import { MyRealTripError } from '@yeolo/common';
 import * as commonApi from '@yeolo/common';
+import { appAnalyticsTracker } from '../src/analytics/firebaseTracker';
 import { BookingScreen } from '../src/screens/BookingScreen';
 import {
   layoutDestinationCountries,
@@ -304,6 +305,32 @@ test('장소 검색 → 상품 선택 → 생성한 제휴 링크만 연다', as
     ],
     ['booking_product_selected', entry],
     ['booking_partner_opened', { ...entry, link_type: 'product' }],
+  ]);
+});
+
+test('예약 검색과 제휴 링크 생성 중 계정이 바뀌면 이전 요청의 결과를 새 계정에 기록하지 않는다', async () => {
+  jest.spyOn(myRealTrip, 'searchTicketPage').mockImplementation(async () => {
+    await appAnalyticsTracker.setUserId('new-session');
+    return ticketPage([product]);
+  });
+  jest.spyOn(myRealTrip, 'createLink').mockImplementation(async () => {
+    await appAnalyticsTracker.setUserId(null);
+    return 'https://myrealt.rip/ticket';
+  });
+  const ui = await render(
+    <BookingScreen
+      kind='ticket'
+      context={{ keyword: '제주' }}
+      onBack={jest.fn()}
+    />,
+  );
+  await fireEvent.press(ui.getByTestId('booking-search'));
+  await fireEvent.press(await ui.findByText(product.itemName));
+  await waitFor(() => expect(Linking.openURL).toHaveBeenCalledTimes(1));
+  expect(bookingEvents().map(([name]) => name)).toEqual([
+    'booking_open',
+    'booking_search_started',
+    'booking_product_selected',
   ]);
 });
 

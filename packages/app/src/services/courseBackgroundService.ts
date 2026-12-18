@@ -104,7 +104,9 @@ export async function createBackgroundCourseStreamApi(
   apiUrl: string,
   accessToken: string,
   payload: CourseCreateRequest,
-  callbacks?: CourseStreamCallbacks,
+  callbacks?: CourseStreamCallbacks & {
+    onReconnect?: (job: 'requested' | 'adopted') => void;
+  },
 ): Promise<string> {
   const jobId = randomUUID();
   const session = await readSseJobSession();
@@ -149,7 +151,8 @@ export async function createBackgroundCourseStreamApi(
         (signal.aborted && !(error instanceof ApiError));
       // Keep the native execution lease on the original ID until finishAsync.
       let resumeId = jobId;
-      if (error instanceof JobAlreadyRunningError) {
+      const adopted = error instanceof JobAlreadyRunningError;
+      if (adopted) {
         resumeId = await adoptRunningSseJob(
           'course',
           userId,
@@ -162,6 +165,7 @@ export async function createBackgroundCourseStreamApi(
         throw error;
       }
       reconnecting = true;
+      callbacks?.onReconnect?.(adopted ? 'adopted' : 'requested');
       // Native expiration cancels the POST stream, so the GET needs a fresh signal.
       return reconnectPendingCourseStream(
         apiUrl,

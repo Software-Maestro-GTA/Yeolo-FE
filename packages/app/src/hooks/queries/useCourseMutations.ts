@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ApiError,
   CourseStreamError,
+  JobStreamTerminalError,
   type CourseCreateRequest,
   type CourseSummary,
   useCourseStore,
@@ -30,7 +31,10 @@ import { AuthContext } from '../../context/AuthContext';
 import { createBackgroundCourseStreamApi } from '../../services/courseBackgroundService';
 import { appAnalyticsTracker } from '../../analytics/firebaseTracker';
 
-function generationFailureReason(error: unknown): string {
+function generationFailureReason(
+  error: unknown,
+  reconnecting: boolean,
+): string {
   if (error instanceof CourseStreamError) return error.reason;
   if (!(error instanceof ApiError)) return 'client_error';
 
@@ -41,7 +45,9 @@ function generationFailureReason(error: unknown): string {
     case 403:
       return 'auth_required';
     case 404:
-      return 'taste_required';
+      return reconnecting && !(error instanceof JobStreamTerminalError)
+        ? 'job_expired'
+        : 'taste_required';
     case 426:
       return 'unsupported_version';
     default:
@@ -55,10 +61,11 @@ const createTrackedCourseStream: typeof createBackgroundCourseStreamApi =
     const track = appAnalyticsTracker.captureEventLogger();
     track('course_generation_start');
 
-    let completed = false;
+    let outcomeReported = false;
+    let reconnecting = false;
     const reportCompletion = () => {
-      if (completed) return;
-      completed = true;
+      if (outcomeReported) return;
+      outcomeReported = true;
       track('course_generation_complete');
     };
 
@@ -69,6 +76,14 @@ const createTrackedCourseStream: typeof createBackgroundCourseStreamApi =
         payload,
         {
           onProgress: callbacks?.onProgress,
+          onReconnect: (job) => {
+            reconnecting = true;
+            // A different POST owns the adopted job's completion or failure.
+            if (job === 'adopted' && !outcomeReported) {
+              outcomeReported = true;
+              track('course_generation_resumed');
+            }
+          },
           onComplete: (event) => {
             reportCompletion();
             callbacks?.onComplete?.(event);
@@ -78,9 +93,9 @@ const createTrackedCourseStream: typeof createBackgroundCourseStreamApi =
       reportCompletion();
       return courseId;
     } catch (error) {
-      if (!completed) {
+      if (!outcomeReported) {
         track('course_generation_failed', {
-          failure_reason: generationFailureReason(error),
+          failure_reason: generationFailureReason(error, reconnecting),
         });
       }
       throw error;

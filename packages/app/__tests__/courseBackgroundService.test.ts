@@ -260,6 +260,68 @@ it('does not resubscribe on a same-key request mismatch', async () => {
   expect(await AsyncStorage.getItem('sse-job:course:owner')).toBeNull();
 });
 
+it.each([
+  { adopted: true, error: null, event: 'course_generation_resumed' },
+  {
+    adopted: true,
+    error: new ApiError(404, 'expired'),
+    event: 'course_generation_resumed',
+  },
+  { adopted: false, error: null, event: 'course_generation_complete' },
+  {
+    adopted: false,
+    error: new ApiError(404, 'expired'),
+    event: 'course_generation_failed',
+    params: { failure_reason: 'job_expired' },
+  },
+  {
+    adopted: false,
+    error: new JobStreamTerminalError(404, 'missing taste'),
+    event: 'course_generation_failed',
+    params: { failure_reason: 'taste_required' },
+  },
+])(
+  '기존 작업은 재개만 기록하고 내 작업은 재연결 후 한 번 집계한다 (adopted=$adopted, error=$error)',
+  async ({ adopted, error, event, params }) => {
+    jest
+      .mocked(createCourseStreamApi)
+      .mockRejectedValueOnce(
+        adopted
+          ? new JobAlreadyRunningError(
+              '이미 진행 중',
+              '82c7f254-689f-4506-987f-7ee33b0ae168',
+            )
+          : new CourseStreamError(500, 'connection lost', 'connection_lost'),
+      );
+    jest
+      .mocked(reconnectCourseGenerationStream)
+      .mockImplementationOnce(async (_url, _token, _jobId, callbacks) => {
+        if (error) throw error;
+        callbacks?.onComplete?.(complete);
+        return complete.data.courseId;
+      });
+    const queryClient = createTestQueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        children,
+      );
+    const { result } = await renderHook(() => useCourseCreateMutation(), {
+      wrapper,
+    });
+    await act(async () => {
+      await expect(result.current.mutateAsync(payload)).resolves.toBe(
+        error ? null : complete.data.courseId,
+      );
+    });
+    expect(jest.mocked(logEvent).mock.calls).toEqual([
+      [expect.anything(), 'course_generation_start', undefined],
+      [expect.anything(), event, params],
+    ]);
+  },
+);
+
 it('waits offline, then resumes one GET with the current token when foreground and network recover', async () => {
   await AsyncStorage.multiSet([
     ['user', JSON.stringify({ userId: 'owner' })],

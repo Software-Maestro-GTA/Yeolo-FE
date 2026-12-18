@@ -472,9 +472,9 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
     url: string,
     signal: AbortSignal,
     linkType: BookingLinkType,
+    track: ReturnType<typeof appAnalyticsTracker.captureEventLogger>,
   ) => {
     if (signal.aborted || !mounted.current) return;
-    const track = appAnalyticsTracker.captureEventLogger();
     try {
       await Linking.openURL(url);
       track('booking_partner_opened', {
@@ -533,12 +533,13 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
     if (kind === 'ticket') transitionForm(true);
     const searchVersion = resultsVersion.current;
     const searchAnalytics = { ...bookingAnalytics, search_mode: searchMode };
+    const track = appAnalyticsTracker.captureEventLogger();
     const logSearchResult = (
       outcome: BookingSearchOutcome,
       resultCount?: number,
     ) => {
       if (resultsVersion.current !== searchVersion) return;
-      void appAnalyticsTracker.logEvent('booking_search_result', {
+      track('booking_search_result', {
         ...searchAnalytics,
         outcome,
         ...(resultCount === undefined ? {} : { result_count: resultCount }),
@@ -546,10 +547,7 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
     };
     void run(
       async (signal) => {
-        void appAnalyticsTracker.logEvent(
-          'booking_search_started',
-          searchAnalytics,
-        );
+        track('booking_search_started', searchAnalytics);
         if (kind === 'flight') {
           setAirportSearch(null);
           setAirportChoices([]);
@@ -607,7 +605,7 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
           );
           if (signal.aborted || !mounted.current) return;
           logSearchResult('success');
-          await openLink(url, signal, 'flight_results');
+          await openLink(url, signal, 'flight_results', track);
         } else {
           const query: HotelQuery | null =
             kind === 'hotel'
@@ -743,14 +741,13 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
     if (item.product) {
       if (kind === 'hotel') setSelectedHotelUrl(item.id);
       void run(async (signal) => {
-        void appAnalyticsTracker.logEvent(
-          'booking_product_selected',
-          bookingAnalytics,
-        );
+        const track = appAnalyticsTracker.captureEventLogger();
+        track('booking_product_selected', bookingAnalytics);
         await openLink(
           await myRealTrip.createLink(item.product!.productUrl, signal),
           signal,
           'product',
+          track,
         );
       });
       return;
@@ -1294,6 +1291,8 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
                       {flightFallback &&
                         button(S.FLIGHT_FALLBACK, () => {
                           void run(async (signal) => {
+                            const track =
+                              appAnalyticsTracker.captureEventLogger();
                             await openLink(
                               await myRealTrip.createLink(
                                 APP_CONFIG.MYREALTRIP_HOME_URL,
@@ -1301,6 +1300,7 @@ export function BookingScreen({ kind, context = {}, source, onBack }: Props) {
                               ),
                               signal,
                               'partner_home',
+                              track,
                             );
                           });
                         })}

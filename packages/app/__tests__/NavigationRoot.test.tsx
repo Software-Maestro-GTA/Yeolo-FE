@@ -4,6 +4,7 @@
  */
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { logEvent } from '@react-native-firebase/analytics';
 import {
   getInitialNotification,
   onNotificationOpenedApp,
@@ -364,6 +365,15 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
       data: { type: 'course_generation_completed', userId, courseId },
     };
     const signedIn = { ...mockAuthContext, user: { userId } } as any;
+    const openedResults = () =>
+      jest
+        .mocked(logEvent)
+        .mock.calls.filter(([, name]) => name === 'course_result_opened')
+        .map(([, , params]) => params);
+
+    beforeEach(() => {
+      jest.mocked(logEvent).mockClear();
+    });
 
     it('opens the tapped course after cold-start authentication is restored', async () => {
       jest.mocked(getInitialNotification).mockResolvedValueOnce(notification);
@@ -379,6 +389,7 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
         </AuthContext.Provider>,
       );
       expect(ui.queryByText(`CourseDetailScreen: ${courseId}`)).toBeNull();
+      expect(openedResults()).toEqual([]);
 
       await ui.rerender(
         <AuthContext.Provider value={signedIn}>
@@ -388,6 +399,7 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
       expect(
         await ui.findByText(`CourseDetailScreen: ${courseId}`),
       ).toBeTruthy();
+      expect(openedResults()).toEqual([{ entry_source: 'push_notification' }]);
       await fireEvent.press(ui.getByText('Detail Back'));
       expect(ui.getByText('Create Course')).toBeTruthy();
     });
@@ -419,11 +431,15 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
         });
       });
       expect(ui.queryByText(`CourseDetailScreen: ${courseId}`)).toBeNull();
+      expect(openedResults()).toEqual([]);
 
       await act(async () => open(notification));
       expect(
         await ui.findByText(`CourseDetailScreen: ${courseId}`),
       ).toBeTruthy();
+      await fireEvent.press(ui.getByText('Detail Back'));
+      await act(async () => open({ ...notification, messageId: 'repeat' }));
+      expect(openedResults()).toEqual([{ entry_source: 'push_notification' }]);
       await ui.unmount();
       expect(unsubscribe).toHaveBeenCalledTimes(1);
     });

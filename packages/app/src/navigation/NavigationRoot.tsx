@@ -376,7 +376,7 @@ export function NavigationRoot({
 
   const selectGeneratedCourse = (
     courseId: string,
-    entrySource: 'generation_screen' | 'status_card',
+    entrySource: 'generation_screen' | 'status_card' | 'push_notification',
   ) => {
     openGeneratedResult(courseId, recoveryUserId);
     if (openedGeneratedCourseId.current === courseId) return;
@@ -520,7 +520,7 @@ export function NavigationRoot({
       !NON_HISTORY_STEPS.includes(previous)
         ? [...current.history, previous]
         : current.history;
-    setSelectedCourseId(courseNotificationOpen.courseId);
+    selectGeneratedCourse(courseNotificationOpen.courseId, 'push_notification');
     setSelectedShareToken('');
     commitNavigation(
       NAV_STEPS.COURSE_DETAIL,
