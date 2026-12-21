@@ -6,11 +6,8 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Image from 'next/image';
-import {
-  ApiError,
-  fetchTasteProfileApi,
-  type TasteProfile,
-} from '@yeolo/common';
+import { isServer, useQuery, type QueryClient } from '@tanstack/react-query';
+import { ApiError, fetchTasteProfileApi } from '@yeolo/common';
 import { Header } from '@/components/Header';
 import { Account, useSession } from '@/components/Planner/Account';
 import { Icon } from '@/components/Planner/controls';
@@ -72,47 +69,72 @@ function Intro({ children }: { children: ReactNode }) {
   );
 }
 
-type Result = TasteProfile | 'loading' | 'empty' | 'error';
+const tasteLifetime = 30 * 60 * 1000;
 
-function MyResult({ onExpired }: { onExpired: () => void }) {
-  const [result, setResult] = useState<Result>('loading');
-  const [pending, setPending] = useState(true);
-  useEffect(() => {
-    if (!pending) return;
-    let current = true;
-    void fetchTasteProfileApi(location.origin)
-      .then((profile) => {
-        if (!current) return;
-        setResult(profile);
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        if (error instanceof ApiError && error.status === 401) {
-          onExpired();
-          return;
-        }
-        setResult(
-          error instanceof ApiError && error.status === 404 ? 'empty' : 'error',
-        );
-      })
-      .finally(() => {
-        if (current) setPending(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [pending, onExpired]);
+function TasteLoading({ message }: { message: string }) {
+  return (
+    <>
+      <div className='taste-title'>
+        <h1>내 여행 취향</h1>
+      </div>
+      <div className='taste-ticket' role='status'>
+        <div className='taste-summary'>
+          <p>{message}</p>
+          <div className='motion-safe:animate-pulse' aria-hidden>
+            <div className='mt-5 h-8 w-2/3 rounded-full bg-mint-light' />
+            {[1, 2, 3].map((line) => (
+              <div key={line} className='mt-8 h-6 rounded-lg bg-bg-soft' />
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+async function getTaste() {
+  try {
+    return await fetchTasteProfileApi(location.origin);
+  } catch (error) {
+    // 저장된 분석 결과가 없다는 응답도 유효합니다. 이전 결과가 다시 보이지 않게 합니다.
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+function MyResult({ userId, client }: { userId: string; client: QueryClient }) {
+  const [refreshing, setRefreshing] = useState(false);
+  const {
+    data: result,
+    error,
+    isFetching,
+    refetch,
+  } = useQuery(
+    {
+      queryKey: ['taste', userId],
+      queryFn: getTaste,
+      staleTime: tasteLifetime,
+      gcTime: isServer ? Infinity : tasteLifetime,
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
+    client,
+  );
+  const pending = refreshing || isFetching;
+  const expired = error instanceof ApiError && error.status === 401;
 
   function reload() {
-    setPending(true);
+    setRefreshing(true);
+    void refetch({ cancelRefetch: false }).finally(() => setRefreshing(false));
   }
 
-  if (typeof result === 'string') {
+  if (expired) return null;
+  if (result === undefined && !error)
+    return <TasteLoading message='내 취향을 불러오고 있어요.' />;
+  if (!result) {
     return (
       <Intro>
-        {result === 'loading' ? (
-          <p role='status'>내 취향을 불러오고 있어요.</p>
-        ) : result === 'empty' ? (
+        {!error ? (
           <>
             <p role='status'>아직 사진 분석 결과가 없어요.</p>
             <button
@@ -152,6 +174,9 @@ function MyResult({ onExpired }: { onExpired: () => void }) {
           결과 새로고침
         </button>
       </div>
+      {error && (
+        <p role='alert'>최신 결과를 불러오지 못해 이전 결과를 보여드려요.</p>
+      )}
       <TasteTicket profile={result} />
     </>
   );
@@ -179,12 +204,19 @@ export function Taste() {
 
   return (
     <>
-      <Header active='taste' signedIn={!!userId} onAccount={open} />
+      <Header
+        active='taste'
+        signedIn={session ? !!userId : undefined}
+        sessionFailed={failed}
+        onAccount={open}
+      />
       <main id='main-content' tabIndex={-1} className='taste'>
         <div className='site-container'>
           {message && !dialog && <p role='status'>{message}</p>}
           {userId ? (
-            <MyResult key={userId} onExpired={auth.expire} />
+            <MyResult userId={userId} client={auth.queryClient} />
+          ) : !session && !failed ? (
+            <TasteLoading message='로그인 정보를 확인하고 있어요.' />
           ) : (
             <Intro>
               {failed ? (
@@ -197,7 +229,7 @@ export function Taste() {
                     다시 시도
                   </button>
                 </>
-              ) : session ? (
+              ) : (
                 <>
                   <p>
                     로그인하고 내 여행 사진에 담긴 취향과
@@ -208,8 +240,6 @@ export function Taste() {
                     로그인하고 결과 보기 <Icon name='arrow' />
                   </button>
                 </>
-              ) : (
-                <p role='status'>로그인 정보를 확인하고 있어요.</p>
               )}
             </Intro>
           )}

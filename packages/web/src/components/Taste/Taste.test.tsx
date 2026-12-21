@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import type { TasteProfile } from '@yeolo/common';
 import { APP_STORE_URL, PLAY_STORE_URL } from '@/lib/download';
+import { SessionProvider } from '@/components/Planner/SessionProvider';
 import { Taste } from './Taste';
 
 const origin = 'https://yeolo.test';
@@ -138,6 +139,33 @@ it('로그인 후 최신 결과의 태그와 0~100 성향, 추천 도시 및 앱
   });
   expect(ui.queryByText(profile.intro)).toBeNull();
   expect(ui.getByRole('dialog', { name: '여로에 로그인' })).toBeTruthy();
+});
+
+it('화면을 다시 열면 계정과 취향을 즉시 복원하고 재조회 실패 시 기존 결과를 보존한다', async () => {
+  const page = (
+    <SessionProvider>
+      <Taste />
+    </SessionProvider>
+  );
+  const ui = render(page);
+  expect(ui.queryByRole('button', { name: '로그인' })).toBeNull();
+  await ui.findByText(profile.intro);
+  ui.rerender(
+    <SessionProvider>
+      <div />
+    </SessionProvider>,
+  );
+  ui.rerender(page);
+  expect(ui.getByText(profile.intro)).toBeTruthy();
+  expect(fetchProfile).toHaveBeenCalledTimes(1);
+  server.use(http.get(endpoint, () => failure(500)));
+  fireEvent.click(ui.getByRole('button', { name: '결과 새로고침' }));
+  await ui.findByText('최신 결과를 불러오지 못해 이전 결과를 보여드려요.');
+  expect(ui.getByText(profile.intro)).toBeTruthy();
+  server.use(http.get(endpoint, () => failure(401)));
+  fireEvent.click(ui.getByRole('button', { name: '결과 새로고침' }));
+  await ui.findByRole('dialog', { name: '여로에 로그인' });
+  expect(ui.queryByText(profile.intro)).toBeNull();
 });
 
 it('새로고침하는 동안 기존 결과를 유지하고 최신 결과가 도착하면 교체한다', async () => {
