@@ -4,15 +4,19 @@
  */
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { syncAnalyticsPage, trackEvent } from '@/lib/analytics';
 import {
   ANALYTICS_CONSENT_EVENT,
   ANALYTICS_CONSENT_KEY,
+  getAnalyticsConsent,
   isAnalyticsConfigured,
 } from '@/lib/analyticsConsent';
 import { APP_STORE_URL, PLAY_STORE_URL } from '@/lib/download';
+
+const WebVitals = dynamic(() => import('./WebVitals'), { ssr: false });
 
 function storeClick(event: MouseEvent) {
   if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -31,6 +35,10 @@ function storageChanged(event: StorageEvent) {
 
 export function AnalyticsTracker() {
   const pathname = usePathname();
+  // 문서 중간에 처음 동의하면 다음 문서부터 측정합니다.
+  const [collectVitals] = useState(
+    () => isAnalyticsConfigured() && getAnalyticsConsent() === 'granted',
+  );
   useEffect(() => {
     syncAnalyticsPage();
   }, [pathname]);
@@ -53,5 +61,5 @@ export function AnalyticsTracker() {
       document.removeEventListener('click', storeClick);
     };
   }, []);
-  return null;
+  return collectVitals ? <WebVitals /> : null;
 }

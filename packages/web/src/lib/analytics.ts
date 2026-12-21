@@ -69,6 +69,7 @@ function safeParams(params: Params) {
 
 let connection: Connection | undefined;
 let page: AnalyticsPage | undefined;
+let landingPage: AnalyticsPage | undefined;
 let generation = 0;
 
 function permitted() {
@@ -77,7 +78,7 @@ function permitted() {
 
 // 초기화 지연 시에도 호출 순서를 유지하고 거부·철회 전에 쌓인 이벤트는 다시 보내지 않습니다.
 function send(
-  name: EventName | 'page_view',
+  name: EventName | 'page_view' | 'web_vital',
   screen: AnalyticsPage,
   params: Record<string, unknown>,
   fallback?: () => void,
@@ -104,6 +105,7 @@ export function syncAnalyticsPage() {
     if (page) {
       generation++;
       page = undefined;
+      landingPage = undefined;
       void connection?.then((sdk) => sdk?.disable()).catch(() => {});
       connection = undefined;
     }
@@ -113,7 +115,30 @@ export function syncAnalyticsPage() {
   const next = readAnalyticsPage(page);
   if (page?.page_location.split('?')[0] === next.page_location) return;
   page = next;
+  landingPage ??= next;
   send('page_view', page, {});
+}
+
+/** 문서 단위 성능은 탭이 숨겨질 때 열려 있던 화면 대신 최초 진입 화면에 연결합니다. */
+export function reportWebVital({
+  name,
+  value,
+}: {
+  name: string;
+  value: number;
+}) {
+  if (
+    !landingPage ||
+    !permitted() ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    !['LCP', 'INP', 'CLS', 'TTFB', 'FCP'].includes(name)
+  )
+    return;
+  send('web_vital', landingPage, {
+    metric_name: name,
+    metric_value: name === 'CLS' ? Number(value.toFixed(4)) : Math.round(value),
+  });
 }
 
 /** @param params 사용자 입력 원문이나 식별자를 제외한 집계 분류 */

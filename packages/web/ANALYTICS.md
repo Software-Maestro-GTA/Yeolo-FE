@@ -24,6 +24,13 @@
 - **예약**은 `booking_open` → `booking_search_started` → `booking_search_result` → `booking_partner_opened` 순입니다. 호텔·티켓은 상품을 고른 경우 `booking_product_selected`가 추가됩니다. 항공권은 검색 결과로 바로 이동할 수 있습니다. `booking_partner_opened`는 제휴 링크 이동 시도까지 측정합니다. 결제 완료나 매출을 확인하려면 제휴사의 예약 확정 데이터가 필요합니다.
 - **공유 링크**는 `course_share_started` → `course_share_link_created` 또는 `course_share_failed`로 봅니다. 웹의 `app_store_opened`는 스토어 이동을 뜻하며 설치 여부는 알 수 없습니다.
 
+## 웹 성능 확인
+
+문서를 열 때 이미 분석에 동의한 브라우저에서 [Next.js 성능 지표](https://nextjs.org/docs/app/api-reference/functions/use-report-web-vitals)를 `web_vital` 이벤트로 보냅니다. 동의가 철회되면 전송을 중단합니다. 문서가 처음 열린 화면에 연결되며, 내부 메뉴 클릭부터 콘텐츠 표시까지의 시간은 별도 벤치마크에서 확인합니다.
+
+- `metric_name`별로 `metric_value`를 분리합니다. LCP, INP, TTFB, FCP는 밀리초, CLS는 단위 없는 점수입니다. 요소 정보, 원본 URL이나 지표 ID는 추가하지 않습니다.
+- 배포 후 테스트 브라우저에서 동의한 뒤 새로고침하고 화면을 조작한 다음 탭을 전환합니다. GA4에서 이벤트 수신을 확인하고 필요하면 이름은 이벤트 범위 맞춤 측정기준, 값은 맞춤 측정항목으로 등록합니다. 단위가 다른 지표를 합산하지 않습니다.
+
 ## 배포 설정과 검증
 
 1. Vercel Production에만 등록한 `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID`가 다음 빌드부터 사용됩니다. Firebase 콘솔의 웹 앱 SDK 구성에서 복사하는 공개 값입니다. 설정이 빠지면 웹 분석을 시작하지 않습니다. 개발용 실험은 별도 테스트 프로젝트의 값으로 빌드합니다. [로그인 환경 변수](./README.md#웹-로그인과-코스-생성)도 준비되어야 인증이 필요한 전환을 검증할 수 있습니다.

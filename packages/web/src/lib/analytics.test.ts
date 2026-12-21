@@ -61,6 +61,38 @@ it('동의 전 또는 설정 누락 시 Firebase를 시작하지 않고 탐색�
   expect(mockLog).not.toHaveBeenCalled();
 });
 
+it('웹 성능은 동의한 문서의 시작 화면과 허용된 수치만 전송한다', async () => {
+  analytics.reportWebVital({ name: 'LCP', value: 300 });
+  expect(mockSupported).not.toHaveBeenCalled();
+  history.replaceState(null, '', '/taste?login=private');
+  choices.saveAnalyticsConsent('granted');
+  analytics.syncAnalyticsPage();
+  history.pushState(null, '', '/booking?city=private');
+  analytics.syncAnalyticsPage();
+  analytics.reportWebVital({ name: 'LCP', value: 321.67 });
+  analytics.reportWebVital({ name: 'CLS', value: 0.021 });
+  analytics.reportWebVital({ name: 'private', value: 1 });
+  analytics.reportWebVital({ name: 'INP', value: NaN });
+  await waitFor(() => expect(mockLog).toHaveBeenCalledTimes(4));
+  choices.saveAnalyticsConsent('denied');
+  analytics.reportWebVital({ name: 'INP', value: 120 });
+  await Promise.resolve();
+  const metrics = mockLog.mock.calls.filter(
+    ([, event]) => event === 'web_vital',
+  );
+  expect(metrics).toHaveLength(2);
+  expect(metrics[0][2]).toMatchObject({
+    page_location: location.origin + '/taste',
+    metric_name: 'LCP',
+    metric_value: 322,
+  });
+  expect(metrics[1][2]).toMatchObject({
+    metric_name: 'CLS',
+    metric_value: 0.021,
+  });
+  expect(JSON.stringify(metrics)).not.toContain('private');
+});
+
 it('내 취향을 고정된 화면 이름으로만 집계한다', async () => {
   history.replaceState(null, '', '/taste?login=success&city=private');
   choices.saveAnalyticsConsent('granted');
