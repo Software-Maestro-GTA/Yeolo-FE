@@ -2,6 +2,24 @@
  * @file tasteMappings.ts
  * @description DOM-2 taste profile metadata dictionary and mapping utilities.
  */
+import type { TasteProfileTypeItem } from '../types/taste';
+
+/**
+ * @param item 사진 분석 결과의 한 항목
+ * @returns 점수 대신 표시할 기록의 이름과 값. 실제 점수나 분포이면 null.
+ */
+export function getTasteRecord(item: TasteProfileTypeItem) {
+  if (item.typeCode.startsWith('RECORD_')) {
+    const [label, value] = item.typeName.split(' · ');
+    return { label, value };
+  }
+  // 재분석 전 저장된 결과에서만 사용하던 50점짜리 빈 항목이다.
+  const legacy = item.typeName.match(/^(.+ 취향) 미확인$/);
+  if (legacy && item.score === 50) {
+    return { label: legacy[1], value: '기록 부족' };
+  }
+  return null;
+}
 
 export interface TasteMetaItem {
   label: string;

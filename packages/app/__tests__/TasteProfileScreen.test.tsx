@@ -6,6 +6,7 @@ import React from 'react';
 import { fireEvent, act } from '@testing-library/react-native';
 import * as yeoloCommon from '@yeolo/common';
 import { TasteProfileScreen } from '../src/screens/TasteProfileScreen';
+import { TasteTicket } from '../src/components/taste/TasteTicket';
 import { renderWithQueryClient as render } from './test-utils';
 
 describe('TasteProfileScreen UI v3 & API-PREF-4 Integration', () => {
@@ -23,21 +24,21 @@ describe('TasteProfileScreen UI v3 & API-PREF-4 Integration', () => {
           typeName: '여행페이스',
           lowName: '여유',
           highName: '빠름',
-          score: -45,
+          score: 0,
         },
         {
           typeCode: 'PHOTO_PREFERENCE',
           typeName: '사진 취향',
           lowName: '기록',
           highName: '감성',
-          score: 68,
+          score: 50,
         },
         {
           typeCode: 'WEATHER_PREFERENCE',
           typeName: '날씨 취향',
           lowName: '추운',
           highName: '더운',
-          score: 32,
+          score: 100,
         },
       ],
       recommendCity: {
@@ -74,6 +75,51 @@ describe('TasteProfileScreen UI v3 & API-PREF-4 Integration', () => {
     expect(
       getByText('따뜻한 햇살과 골목 풍경이 매력적인 여행지예요'),
     ).toBeTruthy();
+  });
+
+  it('사진 취향 0·50·100점을 눈금 양 끝과 중앙에 표시한다', async () => {
+    const screen = await render(<TasteProfileScreen />);
+    const middle = await screen.findByTestId(
+      'spectrum-marker-PHOTO_PREFERENCE',
+    );
+    // 너비 160에서 지름 15인 점의 이동 가능 거리는 145다.
+    expect(middle).toHaveStyle({ left: 72.5 });
+    expect(screen.getByTestId('spectrum-marker-TRAVEL_PACE')).toHaveStyle({
+      left: 0,
+    });
+    expect(
+      screen.getByTestId('spectrum-marker-WEATHER_PREFERENCE'),
+    ).toHaveStyle({
+      left: 145,
+    });
+    await fireEvent(middle, 'layout', {
+      nativeEvent: { layout: { width: 215 } },
+    });
+    expect(middle).toHaveStyle({ left: 100 });
+  });
+
+  it('기록 수와 기존 미확인 유형은 선호 점수로 표시하지 않는다', async () => {
+    const axis = { lowName: '가끔', highName: '자주', score: 50 };
+    const screen = await render(
+      <TasteTicket
+        variant='photo'
+        intro='사진으로 돌아본 여행'
+        hashtags={[]}
+        types={[
+          { ...axis, typeCode: 'CAFE_DESSERT', typeName: '카페·디저트' },
+          { ...axis, typeCode: 'RECORD_PLACES', typeName: '촬영 장소 · 1곳' },
+          { ...axis, typeCode: 'BEACH', typeName: '해변 취향 미확인' },
+        ]}
+      />,
+    );
+    expect(screen.getByText('촬영 장소')).toBeTruthy();
+    expect(screen.getByText('1곳')).toBeTruthy();
+    expect(screen.queryByText(/미확인/)).toBeNull();
+    expect(screen.getByText('기록 부족')).toBeTruthy();
+    expect(screen.getAllByTestId(/^spectrum-marker-/)).toHaveLength(1);
+    expect(screen.getByTestId('spectrum-marker-CAFE_DESSERT')).toHaveStyle({
+      left: 72.5,
+    });
   });
 
   it('코스 추천은 바로 진행하고 재분석은 안내 시트에서 확인한 뒤 진행한다', async () => {

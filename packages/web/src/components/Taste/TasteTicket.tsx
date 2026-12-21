@@ -7,15 +7,25 @@
 import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import type {
-  TasteProfile,
-  TasteProfileTypeItem,
-  TasteRecommendCity,
+import {
+  getTasteRecord,
+  type TasteProfile,
+  type TasteProfileTypeItem,
+  type TasteRecommendCity,
 } from '@yeolo/common';
 import { initialDraft, saveForLogin } from '@/components/Planner/trip';
 import { Icon } from '@/components/Planner/controls';
 
 function Spectrum({ item }: { item: TasteProfileTypeItem }) {
+  const record = getTasteRecord(item);
+  if (record) {
+    return (
+      <li className='taste-axis'>
+        <strong>{record.label}</strong>
+        <div>{record.value}</div>
+      </li>
+    );
+  }
   // 사진 요약 API가 내려주는 0~100은 성향 축의 위치로, 확률이 아닙니다.
   const position = Math.max(0, Math.min(100, item.score));
   return (

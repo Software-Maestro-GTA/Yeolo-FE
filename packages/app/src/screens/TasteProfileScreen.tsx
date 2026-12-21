@@ -99,6 +99,7 @@ export const TasteProfileScreen: React.FC<TasteProfileScreenProps> = ({
           </View>
         ) : (
           <TasteTicket
+            variant='photo'
             intro={profile.intro}
             hashtags={profile.hashtags}
             types={profile.types}
