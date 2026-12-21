@@ -4,6 +4,7 @@
  */
 'use client';
 import { useState, useEffect, useCallback } from 'react';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import Image from 'next/image';
 import { Header } from '@/components/Header';
 import { BookingShortcuts } from '@/components/Booking/BookingShortcuts';
@@ -61,8 +62,7 @@ function Art() {
         width={1024}
         height={1024}
         className='plan-map'
-        sizes='178px'
-        priority
+        sizes='(max-width: 540px) 22vw, (max-width: 1200px) 15vw, 178px'
       />
       <Image
         src='/planner/map-marker.png'
@@ -70,8 +70,7 @@ function Art() {
         width={1024}
         height={1024}
         className='plan-marker'
-        sizes='90px'
-        priority
+        sizes='(max-width: 540px) 11vw, (max-width: 1200px) 7vw, 90px'
       />
       <Image
         src='/planner/booking-flight.png'
@@ -79,7 +78,7 @@ function Art() {
         width={1024}
         height={1024}
         className='plan-flight'
-        sizes='214px'
+        sizes='(max-width: 540px) 31vw, (max-width: 1200px) 19vw, 214px'
         priority
       />
     </div>
@@ -143,19 +142,39 @@ function Generating({
 export function Planner() {
   const [draft, setDraft] = useState(initialDraft);
   const [dialog, setDialog] = useState<'account' | 'preference' | null>(null);
-  const [route, setRoute] = useState('');
+  const [route, setRoute] = useState<string | null>(null);
   const [fromLibrary, setFromLibrary] = useState(false);
-  const promptLogin = useCallback(() => {
+  const [formVersion, setFormVersion] = useState(0);
+  const resetForm = useCallback(() => {
     setDraft(initialDraft);
-    setDialog('account');
+    setFormVersion((version) => version + 1);
   }, []);
+  const promptLogin = useCallback(() => {
+    resetForm();
+    setDialog('account');
+  }, [resetForm]);
   const auth = useSession(promptLogin);
   const { expire, setMessage } = auth;
   const user = auth.session?.user;
-  const courses = useCourses(user?.userId ?? null, expire);
-  const { clearCourse, openCourse, course } = courses;
   const library = route === 'my-courses';
+  const requested = route?.startsWith('course/') ? route.slice(7) : '';
   const sample = examples.find((item) => 'example/' + item.courseId === route);
+  const preview = useQuery(
+    {
+      queryKey: ['course-example', sample?.courseId],
+      queryFn: sample?.load ?? skipToken,
+      staleTime: Infinity,
+      retry: false,
+    },
+    auth.queryClient,
+  );
+  const courses = useCourses(
+    user?.userId ?? null,
+    expire,
+    auth.queryClient,
+    route === null || sample || requested ? null : library ? 'library' : 'home',
+  );
+  const { clearCourse, openCourse, course } = courses;
   function navigate(next: string) {
     if (next !== route) updatePlannerHistory(next, 'push');
     setRoute(next);
@@ -201,7 +220,6 @@ export function Planner() {
     window.addEventListener('popstate', sync);
     return () => window.removeEventListener('popstate', sync);
   }, [clearCourse, setMessage]);
-  const requested = route.startsWith('course/') ? route.slice(7) : '';
   useEffect(() => {
     if (
       requested &&
@@ -251,12 +269,14 @@ export function Planner() {
     <SavedCourses
       all={all}
       items={courses.courses}
+      prefetch={courses.prefetchCourse}
       select={(id) => {
         setFromLibrary(all);
+        void openCourse(id);
         navigate('course/' + id);
       }}
       showAll={myCourses}
-      loading={courses.loadingList}
+      loading={courses.loadingList || (!auth.session && !auth.failed)}
       message={courses.listError}
       retry={courses.refreshList}
       create={home}
@@ -293,7 +313,8 @@ export function Planner() {
     <>
       <Header
         active={library || (requested && fromLibrary) ? 'library' : 'home'}
-        signedIn={!!user}
+        signedIn={user ? true : auth.session ? false : undefined}
+        sessionFailed={auth.failed}
         onAccount={openAccount}
         onHome={home}
         onLibrary={myCourses}
@@ -313,9 +334,12 @@ export function Planner() {
             conditionsIgnored={courses.conditionsIgnored}
             onBack={home}
           />
-        ) : courses.loadingDetail ? (
+        ) : courses.loadingDetail ||
+          (requested && user && !course && !alert) ||
+          (sample && preview.isPending && !course) ? (
           <div className='plan-empty' role='status'>
             여행 일정을 불러오고 있어요…
+            <span className='plan-progress' aria-hidden='true' />
           </div>
         ) : course && user ? (
           <CourseResult
@@ -323,10 +347,10 @@ export function Planner() {
             onBack={backFromCourse}
             onExpired={expire}
           />
-        ) : sample ? (
+        ) : sample && preview.data ? (
           <CourseResult
             preview
-            course={sample}
+            course={preview.data}
             onBack={backFromCourse}
             onUseDestination={() => {
               setDraft({
@@ -339,7 +363,22 @@ export function Planner() {
               home();
             }}
           />
-        ) : (library || requested) && !auth.session && !auth.failed ? (
+        ) : sample ? (
+          <div className='plan-empty' role='alert'>
+            여행 코스를 불러오지 못했어요.
+            <button
+              type='button'
+              className='plan-primary'
+              onClick={() => void preview.refetch()}>
+              다시 시도
+            </button>
+            <button type='button' onClick={home}>
+              홈으로 돌아가기
+            </button>
+          </div>
+        ) : library && !auth.session && !auth.failed ? (
+          showSaved(true)
+        ) : requested && !auth.session && !auth.failed ? (
           <div className='plan-empty' role='status'>
             내 코스를 확인하고 있어요…
           </div>
@@ -381,7 +420,7 @@ export function Planner() {
                   <Art />
                 </div>
                 <TripFields
-                  key={user?.userId}
+                  key={formVersion}
                   draft={draft}
                   update={setDraft}
                   onCreate={() => submit()}
@@ -412,7 +451,7 @@ export function Planner() {
             close();
           }}
           onSignOut={() => {
-            setDraft(initialDraft);
+            resetForm();
             home();
           }}
         />

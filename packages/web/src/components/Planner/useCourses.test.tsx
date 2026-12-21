@@ -3,11 +3,19 @@
  * @description 실제 공통 API를 사용하는 코스 생성·재구독·조회 흐름을 검증합니다.
  * @jest-environment node
  */
-import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react';
 import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { trackEvent } from '@/lib/analytics';
+import { SavedCourses } from './Collection';
 import { Planner } from './Planner';
 import { initialDraft, saveForLogin } from './trip';
 import { useCourses } from './useCourses';
@@ -69,7 +77,16 @@ const server = setupServer(
 
 // Keep Node's native fetch and Web Streams while rendering React into a DOM.
 const dom = new JSDOM('', { url: origin });
+const client = new QueryClient();
 beforeAll(() => {
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
@@ -82,6 +99,7 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterEach(() => {
+  client.clear();
   tracked.mockClear();
   server.resetHandlers();
   window.sessionStorage.clear();
@@ -91,9 +109,167 @@ afterAll(() => {
   dom.window.close();
 });
 
+it('목록과 상세는 같은 계정의 탭 이동과 동시 조회에서 재사용하고 다른 계정과 분리한다', async () => {
+  const list = jest.fn();
+  const detail = jest.fn();
+  server.use(
+    http.get(api, () => {
+      list();
+      return HttpResponse.json({ status: 200, data: { courses: [summary] } });
+    }),
+    http.get(api + '/' + courseId, () => {
+      detail();
+      return HttpResponse.json({ status: 200, data: { course } });
+    }),
+  );
+  const useOwner = () => useCourses('owner', jest.fn(), client);
+  const first = renderHook(useOwner);
+  await waitFor(() => expect(first.result.current.courses).toEqual([summary]));
+  await act(async () => {
+    await Promise.all([
+      first.result.current.openCourse(courseId),
+      first.result.current.openCourse(courseId),
+    ]);
+  });
+  first.unmount();
+  const next = renderHook(useOwner);
+  expect(next.result.current.courses).toEqual([summary]);
+  await act(() => next.result.current.openCourse(courseId));
+  expect(next.result.current.course).toEqual(course);
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(detail).toHaveBeenCalledTimes(1);
+  const other = renderHook(() => useCourses('other', jest.fn(), client));
+  expect(other.result.current.courses).toEqual([]);
+  expect(other.result.current.course).toBeNull();
+  await waitFor(() => expect(other.result.current.courses).toEqual([summary]));
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('미리 조회한 상세를 바로 열고 30분 뒤 갱신에서 401을 받으면 코스를 닫는다', async () => {
+  const signOut = jest.fn();
+  const { result } = renderHook(() => useCourses('owner', signOut, client));
+  await act(() => result.current.prefetchCourse(courseId));
+  expect(result.current.course).toBeNull();
+  server.use(
+    http.get(api + '/' + courseId, () =>
+      HttpResponse.json(
+        { status: 401, message: '인증이 필요합니다.', data: null },
+        { status: 401 },
+      ),
+    ),
+  );
+  await act(() => result.current.openCourse(courseId));
+  expect(result.current.course).toEqual(course);
+  expect(signOut).not.toHaveBeenCalled();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_801_000);
+  try {
+    await act(() => result.current.openCourse(courseId));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(result.current.course).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('저장한 코스는 터치나 지나가는 마우스에 반응하지 않고 머물렀을 때만 상세를 준비한다', () => {
+  jest.useFakeTimers();
+  try {
+    const prefetch = jest.fn();
+    const ui = render(
+      <SavedCourses
+        all
+        items={[summary]}
+        select={jest.fn()}
+        prefetch={prefetch}
+        showAll={jest.fn()}
+        loading={false}
+        message={null}
+        retry={jest.fn()}
+        create={jest.fn()}
+      />,
+    );
+    const card = ui.getByRole('button', { name: /제주 바다 여행/ });
+    function hover(pointerType: string) {
+      const event = new dom.window.MouseEvent('pointerover', { bubbles: true });
+      fireEvent(card, Object.assign(event, { pointerType }));
+    }
+    hover('touch');
+    jest.advanceTimersByTime(200);
+    hover('mouse');
+    fireEvent.pointerLeave(card);
+    jest.advanceTimersByTime(200);
+    expect(prefetch).not.toHaveBeenCalled();
+    hover('mouse');
+    jest.advanceTimersByTime(200);
+    expect(prefetch.mock.calls).toEqual([[courseId]]);
+    hover('mouse');
+    ui.unmount();
+    jest.advanceTimersByTime(200);
+    expect(prefetch).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('상세로 바로 진입하면 목록은 열 때 요청하고, 오래된 목록은 재조회 중에도 유지한다', async () => {
+  const list = jest.fn();
+  server.use(
+    http.get(api, () => {
+      list();
+      const title = list.mock.calls.length > 1 ? '새 제목' : summary.title;
+      return HttpResponse.json({
+        status: 200,
+        data: { courses: [{ ...summary, title }] },
+      });
+    }),
+  );
+  const { result, rerender } = renderHook(
+    (view: 'home' | 'library' | null) =>
+      useCourses('owner', jest.fn(), client, view),
+    { initialProps: null as 'home' | 'library' | null },
+  );
+  await act(() => result.current.openCourse(courseId));
+  expect(list).not.toHaveBeenCalled();
+  rerender('home');
+  await waitFor(() => expect(result.current.courses).toEqual([summary]));
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 301_000);
+  try {
+    rerender('library');
+    expect(result.current.courses).toEqual([summary]);
+    await waitFor(() =>
+      expect(result.current.courses[0].title).toBe('새 제목'),
+    );
+    await act(() => result.current.refreshList());
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('로그인 확인 도중 연 여행 날짜 창은 회원 정보가 도착한 뒤에도 유지된다', async () => {
+  server.use(
+    http.get(origin + '/api/session', () =>
+      HttpResponse.json({
+        user: { userId: 'owner', displayName: null },
+        doOnboarding: false,
+        providers: ['google'],
+      }),
+    ),
+    http.get(origin + '/api/locations/countries', () =>
+      HttpResponse.json({ status: 200, data: { countries: [] } }),
+    ),
+  );
+  const ui = render(<Planner />);
+  fireEvent.click(ui.getByRole('button', { name: /여행 날짜/ }));
+  const dialog = ui.getByRole('dialog');
+  await ui.findByText(summary.title);
+  expect(ui.getByRole('dialog')).toBe(dialog);
+});
+
 it('로그인한 회원의 목록과 선택한 코스 상세를 조회하고 로그아웃하면 초기화한다', async () => {
   const { result, rerender } = renderHook(
-    ({ user }: { user: string | null }) => useCourses(user, jest.fn()),
+    ({ user }: { user: string | null }) => useCourses(user, jest.fn(), client),
     { initialProps: { user: 'owner' } as { user: string | null } },
   );
   await waitFor(() => expect(result.current.courses).toEqual([summary]));
@@ -175,7 +351,7 @@ it('같은 제출은 한 번만 요청하고 완료된 코스와 목록을 다�
       return stream(complete);
     }),
   );
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   await waitFor(() => expect(result.current.loadingList).toBe(false));
   act(() => {
     result.current.createCourse(input);
@@ -210,7 +386,7 @@ it('409 실행 중인 작업은 응답의 ID를 저장한 후 GET으로 재연�
       );
     }),
   );
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.progress).toBe('동선 정리 중'));
   expect(result.current.conditionsIgnored).toBe(true);
@@ -244,11 +420,11 @@ it('다른 기기에서 시작한 코스는 새로고침 후에도 생성 성과
     ),
     http.get(api + '/generation/' + jobId + '/events', () => stream(complete)),
   );
-  const first = renderHook(() => useCourses('owner', jest.fn()));
+  const first = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => first.result.current.createCourse(input));
   await waitFor(() => expect(first.result.current.canResume).toBe(true));
   first.unmount();
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   await waitFor(() => expect(result.current.course).toEqual(course));
   expect(tracked.mock.calls).toEqual([
     ['course_generation_start'],
@@ -274,14 +450,14 @@ it('중단된 스트림은 저장한 키로 복구하고 새로고침할 때 로
       return stream(complete);
     }),
   );
-  const first = renderHook(() => useCourses('owner', jest.fn()));
+  const first = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => first.result.current.createCourse(input));
   await waitFor(() => expect(first.result.current.canResume).toBe(true));
   expect(tracked.mock.calls).toEqual([['course_generation_start']]);
   expect(first.result.current.generating).toBe(false);
   first.unmount();
   const { result, rerender } = renderHook(
-    (user: string) => useCourses(user, jest.fn()),
+    (user: string) => useCourses(user, jest.fn(), client),
     { initialProps: 'other' },
   );
   await waitFor(() => expect(result.current.loadingList).toBe(false));
@@ -304,7 +480,7 @@ it('로그아웃하면 내 코스의 재연결 키만 지우고 다른 계정의
   window.sessionStorage.setItem('yeolo.course.job.owner', jobId);
   window.sessionStorage.setItem('yeolo.course.job.other', courseId);
   const { result, rerender } = renderHook(
-    ({ user }: { user: string | null }) => useCourses(user, jest.fn()),
+    ({ user }: { user: string | null }) => useCourses(user, jest.fn(), client),
     { initialProps: { user: 'owner' } as { user: string | null } },
   );
   await waitFor(() => expect(result.current.canResume).toBe(true));
@@ -331,7 +507,7 @@ it('동일 키에 대한 요청 불일치나 최종 실패 이벤트는 새 요�
       );
     }),
   );
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.error).toBe('작업 키 오류'));
   expect(result.current.canResume).toBe(false);
@@ -359,7 +535,7 @@ it('401 응답은 웹 로그인 만료를 알린다', async () => {
     ),
   );
   const signOut = jest.fn();
-  const { result } = renderHook(() => useCourses('owner', signOut));
+  const { result } = renderHook(() => useCourses('owner', signOut, client));
   await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
   expect(result.current.loadingList).toBe(false);
   expect(result.current.courses).toEqual([]);
@@ -386,7 +562,7 @@ it('작업 만료 404와 코스 생성의 성향 미등록 404를 구분한다',
       ),
     ),
   );
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.errorCode).toBe(404));
   expect(result.current.needsPreference).toBe(false);
@@ -425,7 +601,7 @@ it('진행 메시지를 반영하고 화면을 닫으면 생성 요청을 반복
     }),
     http.get(api + '/generation/:jobId/events', () => stream(complete)),
   );
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.progress).toBe('동선 정리 중'));
   act(() => result.current.clearCourse());
@@ -461,7 +637,7 @@ it('생성한 코스의 상세 조회만 실패한 뒤 그 ID로 재시도한다
       { once: true },
     ),
   );
-  const { result } = renderHook(() => useCourses('owner', jest.fn()));
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
   act(() => result.current.createCourse(input));
   await waitFor(() => expect(result.current.failedCourseId).toBe(courseId));
   expect(result.current.needsPreference).toBe(false);
@@ -478,7 +654,7 @@ it('생성한 코스의 상세 조회만 실패한 뒤 그 ID로 재시도한다
 
 it('로그아웃 후 뒤늦게 도착한 상세 응답이 화면을 다시 열지 않는다', async () => {
   const { result, rerender } = renderHook(
-    (user: string | null) => useCourses(user, jest.fn()),
+    (user: string | null) => useCourses(user, jest.fn(), client),
     { initialProps: 'owner' as string | null },
   );
   await waitFor(() => expect(result.current.courses).toEqual([summary]));

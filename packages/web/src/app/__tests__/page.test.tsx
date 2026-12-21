@@ -64,13 +64,14 @@ it.each(['교토', '파리', '제주', '바르셀로나', '방콕'])(
       });
       const summary = card.textContent;
       fireEvent.click(card);
-      expect(screen.getByText('총 예상 경비')).toBeInTheDocument();
+      expect(await screen.findByText('총 예상 경비')).toBeInTheDocument();
       const total = screen.getByText(/^₩[1-9][\d,]*$/, { selector: 'strong' });
       expect(total).toBeVisible();
       expect(summary).toContain(total.textContent);
       expect(screen.queryByRole('button', { name: /공유/ })).toBeNull();
       const days = screen.getAllByRole('button', { name: /^Day / });
       expect(days.length).toBeGreaterThan(1);
+      expect(summary).toContain(`${days.length - 1}박 ${days.length}일`);
       for (const day of days) {
         fireEvent.click(day);
         expect(day).toHaveAttribute('aria-pressed', 'true');

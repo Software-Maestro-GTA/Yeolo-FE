@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { isServer, type QueryClient, useQuery } from '@tanstack/react-query';
 import {
   ApiError,
   CourseStreamError,
@@ -23,13 +24,31 @@ import {
   useCourseStore,
   type CourseCreateRequest,
   type CourseDetail,
-  type CourseSummary,
   type CourseStreamCallbacks,
 } from '@yeolo/common';
 import { trackEvent } from '@/lib/analytics';
 
 // The same-origin route handler supplies the actual bearer token from HttpOnly cookies.
 const SESSION = 'web-session';
+const LIST_FRESH_MS = 5 * 60_000;
+const DETAIL_FRESH_MS = 30 * 60_000;
+const INACTIVE_CACHE_MS = isServer ? Infinity : 60 * 60_000;
+const detailKey = (userId: string, id: string) => [
+  'courses',
+  userId,
+  'detail',
+  id,
+];
+
+function listQuery(userId: string | null) {
+  return {
+    queryKey: ['courses', userId, 'list'],
+    queryFn: () => getCourseListApi(window.location.origin, SESSION),
+    staleTime: LIST_FRESH_MS,
+    gcTime: INACTIVE_CACHE_MS,
+    retry: false,
+  };
+}
 
 // A 409 can attach this tab to a job started elsewhere. Only its original
 // submitter counts the outcome, even if the subscriber reloads mid-stream.
@@ -149,12 +168,16 @@ function generationFailureReason(error: unknown) {
 /**
  * @param userId 로그인한 계정. 비로그인 시 네트워크 요청을 시작하지 않습니다.
  * @param onUnauthorized 웹 세션이 만료됐을 때 실행할 처리기.
+ * @param client 화면 전환 간 재사용하며 세션 종료 시 비워지는 브라우저 캐시.
+ * @param listView 홈과 내 코스에서만 목록을 조회합니다.
  * @returns 목록, 코스 생성 및 상세 조회 상태와 사용자 동작별 콜백.
  */
-export function useCourses(userId: string | null, onUnauthorized: () => void) {
-  const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [loadingList, setLoadingList] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
+export function useCourses(
+  userId: string | null,
+  onUnauthorized: () => void,
+  client: QueryClient,
+  listView: 'home' | 'library' | null = 'home',
+) {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<{
@@ -164,7 +187,6 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
   const [needsPreference, setNeedsPreference] = useState(false);
   const [canResume, setCanResume] = useState(false);
   const [conditionsIgnored, setConditionsIgnored] = useState(false);
-  const listRequest = useRef(0);
   const detailRequest = useRef(0);
   const stream = useRef<AbortController | null>(null);
   const pending = useRef<PendingJob | null>(null);
@@ -182,42 +204,82 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
     useCourseStore.getInitialState,
   );
 
+  const {
+    data: courses = [],
+    isPending,
+    isFetching,
+    error: listFailure,
+    refetch,
+  } = useQuery({ ...listQuery(userId), enabled: false }, client);
+  const loadingList = isFetching || (!!userId && !!listView && isPending);
+  // 홈과 내 코스는 같은 컴포넌트를 유지하므로 각 화면 진입 시에만 유효시간을 확인합니다.
+  useEffect(() => {
+    if (userId && listView) void client.prefetchQuery(listQuery(userId));
+  }, [client, userId, listView]);
+
+  useEffect(() => {
+    if (listFailure instanceof ApiError && listFailure.status === 401)
+      unauthorized.current();
+  }, [listFailure]);
+
   const refreshList = useCallback(async () => {
     if (!userId) return;
-    const request = ++listRequest.current;
-    setLoadingList(true);
-    setListError(null);
-    try {
-      const data = await getCourseListApi(window.location.origin, SESSION);
-      if (request === listRequest.current) setCourses(data);
-    } catch (error) {
-      if (request !== listRequest.current) return;
-      if (error instanceof ApiError && error.status === 401)
-        unauthorized.current();
-      setListError('코스 목록을 불러오지 못했어요. 다시 시도해 주세요.');
-    } finally {
-      if (request === listRequest.current) setLoadingList(false);
-    }
-  }, [userId]);
+    // 생성 직전 시작된 첫 목록 요청이 새 코스를 누락하지 않도록 분리합니다.
+    void client.cancelQueries({ queryKey: listQuery(userId).queryKey });
+    await refetch();
+  }, [client, refetch, userId]);
+
+  const fetchDetail = useCallback(
+    async (account: string, id: string) => {
+      if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+        throw new ApiError(400, '올바른 코스 주소가 아니에요.');
+      }
+      const queryKey = detailKey(account, id);
+      try {
+        return await client.fetchQuery({
+          queryKey,
+          queryFn: () =>
+            getCourseDetailApi(window.location.origin, SESSION, id),
+          staleTime: DETAIL_FRESH_MS,
+          gcTime: INACTIVE_CACHE_MS,
+          retry: false,
+        });
+      } catch (error) {
+        // 미리 읽기와 클릭이 같은 요청을 기다려도 세션 만료는 한 번만 처리합니다.
+        if (
+          error instanceof ApiError &&
+          error.status < 500 &&
+          client.getQueryState(queryKey)?.error === error
+        ) {
+          client.removeQueries({ queryKey });
+          if (error.status === 401) unauthorized.current();
+        }
+        throw error;
+      }
+    },
+    [client],
+  );
+  const prefetchCourse = useCallback(
+    async (id: string) => {
+      if (!userId || stream.current) return;
+      // 미리 읽기에 실패해도 현재 목록은 유지하고 실제 선택 시 재시도합니다.
+      await fetchDetail(userId, id).catch(() => undefined);
+    },
+    [fetchDetail, userId],
+  );
 
   const openCourse = useCallback(
     async (id: string) => {
       if (!userId || stream.current) return;
       const request = ++detailRequest.current;
-      setCourse(null);
+      const cached = client.getQueryData<CourseDetail>(detailKey(userId, id));
+      setCourse(cached ?? null);
       setDetailError(null);
       setNeedsPreference(false);
-      setLoadingDetail(true);
+      setLoadingDetail(!cached);
       useCourseStore.getState().resetCourseState();
       try {
-        if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
-          throw new ApiError(400, '올바른 코스 주소가 아니에요.');
-        }
-        const data = await getCourseDetailApi(
-          window.location.origin,
-          SESSION,
-          id,
-        );
+        const data = await fetchDetail(userId, id);
         if (request !== detailRequest.current) return;
         setCourse(data);
         if (unopenedResult.current === id) {
@@ -228,8 +290,9 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
         }
       } catch (error) {
         if (request !== detailRequest.current) return;
-        if (error instanceof ApiError && error.status === 401)
-          unauthorized.current();
+        if (cached && (!(error instanceof ApiError) || error.status >= 500))
+          return;
+        setCourse(null);
         setDetailError({
           id,
           message:
@@ -241,7 +304,7 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
         if (request === detailRequest.current) setLoadingDetail(false);
       }
     },
-    [userId],
+    [client, fetchDetail, userId],
   );
 
   const clearCourse = useCallback(() => {
@@ -349,30 +412,27 @@ export function useCourses(userId: string | null, onUnauthorized: () => void) {
       writeJob(previousJobKey.current, null);
     previousJobKey.current = userId ? jobKey : null;
     pending.current = userId ? readJob(jobKey) : null;
-    setCourses([]);
-    setLoadingList(false);
-    setListError(null);
     clearCourse();
-    if (userId) {
-      void refreshList();
-      resumeCourse();
-    }
+    if (userId) resumeCourse();
     return () => {
-      listRequest.current++;
       detailRequest.current++;
       stream.current?.abort();
       stream.current = null;
       useCourseStore.getState().resetCourseState();
     };
-  }, [clearCourse, jobKey, refreshList, resumeCourse, userId]);
+  }, [clearCourse, jobKey, resumeCourse, userId]);
 
   return {
     courses,
     loadingList,
-    listError,
+    listError:
+      listFailure && !loadingList
+        ? '코스 목록을 불러오지 못했어요. 다시 시도해 주세요.'
+        : null,
     refreshList,
     course,
     loadingDetail,
+    prefetchCourse,
     openCourse,
     clearCourse,
     generating: state.isGenerating,

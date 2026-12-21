@@ -396,6 +396,17 @@
   border-radius: 12px;
   height: auto;
 }
+.saved-placeholder {
+  height: clamp(136px, 15vw, 160px);
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  background:
+    linear-gradient(var(--bg-soft) 0 0) right 20px center / 27% 70%,
+    linear-gradient(var(--bg-soft) 0 0) left 20px top 25% / 22% 14px,
+    linear-gradient(var(--bg-soft) 0 0) left 20px center / 48% 22px,
+    linear-gradient(var(--bg-soft) 0 0) left 20px bottom 25% / 38% 14px;
+  background-repeat: no-repeat;
+}
 .plan-empty {
   flex-direction: column;
   justify-content: center;

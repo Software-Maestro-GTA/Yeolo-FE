@@ -4,7 +4,7 @@
  */
 'use client';
 import Image from 'next/image';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CourseSummary } from '@yeolo/common';
 import { examples } from './examples';
 import { formatDate, duration } from './trip';
@@ -55,7 +55,7 @@ export function Suggestions({ select }: { select: (id: string) => void }) {
             last: row.scrollLeft + row.clientWidth >= row.scrollWidth - 1,
           })
         }>
-        {examples.map((item, index) => (
+        {examples.map((item) => (
           <button
             type='button'
             key={item.courseId}
@@ -67,8 +67,8 @@ export function Suggestions({ select }: { select: (id: string) => void }) {
                 src={item.coverImageUrl}
                 alt=''
                 fill
-                loading={index === 0 ? 'eager' : 'lazy'}
-                sizes='(max-width: 740px) 75vw, 290px'
+                loading='lazy'
+                sizes='(max-width: 540px) 76vw, (max-width: 700px) 48vw, (max-width: 940px) 32vw, (max-width: 1200px) 24vw, 290px'
               />
               <span>{duration(item.totalDays)}</span>
             </span>
@@ -89,17 +89,39 @@ export function Suggestions({ select }: { select: (id: string) => void }) {
 function SavedCard({
   item,
   select,
+  prefetch,
 }: {
   item: CourseSummary;
   select: () => void;
+  prefetch: (id: string) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  function cancelPrefetch() {
+    window.clearTimeout(timer.current);
+  }
+  function schedulePrefetch() {
+    cancelPrefetch();
+    timer.current = window.setTimeout(() => prefetch(item.courseId), 180);
+  }
+  useEffect(() => cancelPrefetch, [item.courseId, prefetch]);
   const cover =
     !failed && item.coverImageUrl?.startsWith('https://')
       ? item.coverImageUrl
       : null;
   return (
-    <button type='button' className='saved-item' onClick={select}>
+    <button
+      type='button'
+      className='saved-item'
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'mouse') schedulePrefetch();
+      }}
+      onPointerLeave={cancelPrefetch}
+      onFocus={(event) => {
+        if (event.currentTarget.matches(':focus-visible')) schedulePrefetch();
+      }}
+      onBlur={cancelPrefetch}
+      onClick={select}>
       <span className='min-w-0'>
         <span className='text-sm text-muted'>
           {item.destinationCountry} · {item.destinationCity}
@@ -128,6 +150,7 @@ export function SavedCourses({
   all,
   items,
   select,
+  prefetch,
   showAll,
   loading,
   message,
@@ -137,6 +160,7 @@ export function SavedCourses({
   all: boolean;
   items: CourseSummary[];
   select: (id: string) => void;
+  prefetch: (id: string) => void;
   showAll: () => void;
   loading: boolean;
   message: string | null;
@@ -165,7 +189,12 @@ export function SavedCourses({
           </button>
         </p>
       ) : loading && !items.length ? (
-        <p role='status'>저장한 코스를 불러오고 있어요.</p>
+        <div role='status' className='grid md:grid-cols-2 gap-4'>
+          <p className='sr-only'>저장한 코스를 불러오고 있어요.</p>
+          {[0, 1].map((key) => (
+            <div key={key} aria-hidden='true' className='saved-placeholder' />
+          ))}
+        </div>
       ) : !items.length ? (
         <div className='plan-empty'>
           <Image src='/planner/map.png' alt='' width={120} height={120} />
@@ -180,6 +209,7 @@ export function SavedCourses({
           <SavedCard
             key={item.courseId}
             item={item}
+            prefetch={prefetch}
             select={() => select(item.courseId)}
           />
         ))}
