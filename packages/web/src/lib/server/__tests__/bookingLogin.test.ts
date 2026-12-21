@@ -1,6 +1,6 @@
 /**
  * @file bookingLogin.test.ts
- * @description 로그인 후 예약 화면 복귀와 OAuth state 검증 및 외부 리디렉션 차단을 검증합니다.
+ * @description 로그인 후 예약·내 취향 화면 복귀와 OAuth state 검증 및 외부 리디렉션 차단을 검증합니다.
  * @jest-environment node
  */
 import { NextRequest } from 'next/server';
@@ -77,14 +77,22 @@ function start(provider: string, from = 'booking') {
   return { callback, finish, state };
 }
 
-it.each(['google', 'apple'])(
-  '%s 로그인 후 예약 화면으로 돌아오며 기존 등록된 콜백 주소를 사용한다',
-  async (provider) => {
-    const { callback, finish } = start(provider);
-    const response = await finish({ next: 'https://untrusted.test/' });
+it.each([
+  ['google', 'booking'],
+  ['apple', 'booking'],
+  ['google', 'taste'],
+  ['apple', 'taste'],
+])(
+  '%s 로그인 후 시작한 화면(%s)으로 돌아오며 기존 등록된 콜백 주소를 사용한다',
+  async (provider, from) => {
+    const { callback, finish } = start(provider, from);
+    const response = await finish({
+      from: 'booking',
+      next: 'https://untrusted.test/',
+    });
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe(
-      origin + '/booking?login=success',
+      origin + '/' + from + '?login=success',
     );
     expect(response.cookies.has('__Host-yeolo')).toBe(true);
     expect(exchange).toHaveBeenCalledWith({
@@ -94,23 +102,25 @@ it.each(['google', 'apple'])(
   },
 );
 
-it.each(['cancel', 'tamper'])(
-  '예약 인증 실패 시 인가 코드를 교환하지 않는다 (%s)',
-  async (reason) => {
-    const { finish, state } = start('google');
-    const result = await finish(
-      reason === 'cancel'
-        ? { error: 'access_denied' }
-        : { state: state + 'changed' },
-    );
-    expect(exchange).not.toHaveBeenCalled();
-    expect(result.cookies.has('__Host-yeolo')).toBe(false);
-    expect(result.headers.get('location')).toBe(
-      origin + '/booking?login=error',
-    );
-    expect(result.headers.get('set-cookie')).toContain('Max-Age=0');
-  },
-);
+it.each([
+  ['booking', 'cancel'],
+  ['booking', 'tamper'],
+  ['taste', 'cancel'],
+  ['taste', 'tamper'],
+])('%s 인증 실패 시 인가 코드를 교환하지 않는다 (%s)', async (from, reason) => {
+  const { finish, state } = start('google', from);
+  const result = await finish(
+    reason === 'cancel'
+      ? { error: 'access_denied' }
+      : { state: state + 'changed' },
+  );
+  expect(exchange).not.toHaveBeenCalled();
+  expect(result.cookies.has('__Host-yeolo')).toBe(false);
+  expect(result.headers.get('location')).toBe(
+    origin + '/' + from + '?login=error',
+  );
+  expect(result.headers.get('set-cookie')).toContain('Max-Age=0');
+});
 
 it('외부 경로와 콜백의 예약 표시를 무시하고 기본 홈으로 돌아온다', async () => {
   const { finish } = start('google', 'https://untrusted.test/booking');

@@ -478,7 +478,7 @@ export function Booking({
       </main>
       {dialog && (
         <Account
-          booking
+          from='booking'
           auth={auth}
           onLogin={() => saveBooking(draft)}
           onClose={() => {

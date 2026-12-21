@@ -1,6 +1,6 @@
 /**
  * @file route.ts
- * @description 여행지와 코스, 마이리얼트립 예약 API를 같은 출처에서 연결하고 코스 생성 스트림을 전달합니다.
+ * @description 여행지, 취향 조회, 코스 및 예약 API를 같은 출처에서 연결하고 코스 생성 스트림을 전달합니다.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticated, backend, failure } from '@/lib/server/backend';
@@ -12,6 +12,7 @@ import {
 } from '@/lib/server/session';
 
 const preferences = '/api/users/me/preferences';
+const tasteProfile = '/api/users/me/taste-profile';
 const courseDetail = /^\/api\/courses\/[\w-]+$/;
 const courseEvents = /^\/api\/courses\/generation\/[\w-]+\/events$/;
 const bookingQueries = new Map([
@@ -29,6 +30,7 @@ function allowed(method: string, path: string) {
   switch (method) {
     case 'GET':
       return (
+        path === tasteProfile ||
         path === '/api/courses' ||
         courseDetail.test(path) ||
         courseEvents.test(path) ||
@@ -73,8 +75,9 @@ async function proxy(request: NextRequest) {
   const { pathname: path, search } = request.nextUrl;
   const headers = new Headers();
   const origin = request.headers.get('origin');
+  const checkReadOrigin = path === tasteProfile || bookingQueries.has(path);
   if (
-    (method !== 'GET' || (bookingQueries.has(path) && origin !== null)) &&
+    (method !== 'GET' || (checkReadOrigin && origin !== null)) &&
     origin !== siteOrigin(request)
   )
     return failure(403, '허용되지 않은 요청입니다.');

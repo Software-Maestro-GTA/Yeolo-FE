@@ -12,6 +12,7 @@ import {
 } from '@yeolo/common';
 import { AppleIcon } from '@/components/Icons';
 import { trackEvent } from '@/lib/analytics';
+import type { LoginPage } from '@/lib/server/oauth';
 import {
   getAnalyticsConsent,
   isAnalyticsConfigured,
@@ -42,7 +43,7 @@ function startLogin(method: LoginMethod) {
   trackEvent('auth_start', { method, source: 'login' });
 }
 
-// 홈과 예약 화면이 리디렉션 상태를 주소창에서 지우기 전에 현재 탭의 시도만 소비합니다.
+// 로그인 복귀 화면이 리디렉션 상태를 주소창에서 지우기 전에 현재 탭의 시도만 소비합니다.
 function takeLoginMethod(): LoginMethod | null {
   try {
     const raw = sessionStorage.getItem(loginKey);
@@ -241,14 +242,23 @@ export function useSession(onExpired: () => void) {
 
 type AccountProps = {
   auth: ReturnType<typeof useSession>;
-  booking?: boolean;
+  from?: LoginPage;
   onClose: () => void;
   onSignOut: () => void;
-  onLogin: () => void;
+  onLogin?: () => void;
 };
+
+const loginDescriptions = {
+  home: '로그인하면 내 취향에 맞는 코스를 만들고 앱에서도 이어서 볼 수 있어요.',
+  booking:
+    '로그인하면 항공권, 호텔, 티켓을 검색하고 마이리얼트립에서 예약할 수 있어요.',
+  taste: '로그인하면 내 여행 취향 분석 결과와 추천 여행지를 확인할 수 있어요.',
+};
+
+/** @returns 로그인한 곳으로 돌아올 수 있는 소셜 로그인 창 또는 계정 관리 창 */
 export function Account({
   auth,
-  booking,
+  from,
   onClose,
   onSignOut,
   onLogin,
@@ -349,9 +359,7 @@ export function Account({
       ) : (
         <>
           <p className='mt-3 mb-6 text-muted'>
-            {booking
-              ? '로그인하면 항공권, 호텔, 티켓을 검색하고 마이리얼트립에서 예약할 수 있어요.'
-              : '로그인하면 내 취향에 맞는 코스를 만들고 앱에서도 이어서 볼 수 있어요.'}
+            {loginDescriptions[from ?? 'home']}
           </p>
           {auth.failed ? (
             <button
@@ -369,12 +377,10 @@ export function Account({
                   key={provider}
                   className='plan-secondary'
                   href={
-                    '/api/session/' +
-                    provider +
-                    (booking ? '?from=booking' : '')
+                    '/api/session/' + provider + (from ? '?from=' + from : '')
                   }
                   onClick={(event) => {
-                    onLogin();
+                    onLogin?.();
                     if (
                       !event.metaKey &&
                       !event.ctrlKey &&

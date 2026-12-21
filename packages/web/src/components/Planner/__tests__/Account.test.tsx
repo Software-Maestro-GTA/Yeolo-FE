@@ -14,6 +14,7 @@ import {
   isAnalyticsConfigured,
 } from '@/lib/analyticsConsent';
 import { Planner } from '../Planner';
+import { Account, useSession } from '../Account';
 
 jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
 jest.mock('@/lib/analyticsConsent', () => ({
@@ -120,6 +121,28 @@ async function beginLogin(method: 'google' | 'apple') {
   fireEvent.click(link);
   ui.unmount();
 }
+
+it('내 취향 로그인은 취향 결과 조회를 안내하고 같은 페이지로 복귀하도록 요청한다', async () => {
+  server.use(
+    http.get(session, () =>
+      HttpResponse.json({ user: null, providers: ['google', 'apple'] }),
+    ),
+  );
+  const close = jest.fn();
+  function TasteLogin() {
+    const auth = useSession(close);
+    return (
+      <Account from='taste' auth={auth} onSignOut={close} onClose={close} />
+    );
+  }
+  const ui = render(<TasteLogin />);
+  const links = await ui.findAllByRole('link', { name: /시작하기/ });
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/api/session/google?from=taste',
+    '/api/session/apple?from=taste',
+  ]);
+  expect(ui.getByText(/취향 분석 결과/)).toBeTruthy();
+});
 
 it('OAuth 복귀와 회원 세션이 모두 확인된 경우에만 로그인 성공을 한 번 집계한다', async () => {
   await beginLogin('google');

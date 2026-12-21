@@ -1,6 +1,6 @@
 /**
  * @file oauth.ts
- * @description 일회성 OAuth state를 검증하고 Yeolo 세션 발급 후 홈 또는 예약 화면으로 복귀합니다.
+ * @description 일회성 OAuth state를 검증하고 Yeolo 세션 발급 후 홈, 예약 또는 내 취향 화면으로 복귀합니다.
  */
 import { randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -15,7 +15,8 @@ import {
 import { backend } from './backend';
 
 export type ProviderContext = { params: Promise<{ provider: string }> };
-const bookingPrefix = 'booking.';
+const loginPages = ['booking', 'taste'] as const;
+export type LoginPage = (typeof loginPages)[number];
 
 /** @returns 웹 및 백엔드에 설정된 소셜 로그인 목록 */
 export function providers(request: NextRequest) {
@@ -49,14 +50,20 @@ function redirect(url: string | URL) {
   });
 }
 
+function loginRedirect(
+  origin: string,
+  from: LoginPage | undefined,
+  result: 'success' | 'error',
+) {
+  return redirect(origin + '/' + (from ?? '') + '?login=' + result);
+}
+
 /** @returns 브라우저에 새 state를 발급하고 인증 제공자로 이동하는 응답 */
 export function authorize(request: NextRequest, provider: string) {
-  const booking = request.nextUrl.searchParams.get('from') === 'booking';
+  const source = request.nextUrl.searchParams.get('from');
+  const from = loginPages.find((page) => page === source);
   if (!providers(request).includes(provider))
-    return redirect(
-      siteOrigin(request) +
-        (booking ? '/booking?login=error' : '/?login=error'),
-    );
+    return loginRedirect(siteOrigin(request), from, 'error');
   const { redirectUri, stateCookie } = oauthConfig(request, provider);
   const apple = provider === 'apple';
   const target = new URL(
@@ -65,7 +72,7 @@ export function authorize(request: NextRequest, provider: string) {
       : 'https://accounts.google.com/o/oauth2/v2/auth',
   );
   const state =
-    (booking ? bookingPrefix : '') + randomBytes(32).toString('base64url');
+    (from ? from + '.' : '') + randomBytes(32).toString('base64url');
   target.search = new URLSearchParams({
     client_id: apple
       ? process.env.APPLE_SERVICES_ID!
@@ -88,11 +95,9 @@ export async function finishLogin(request: NextRequest, provider: string) {
     return redirect(origin + '/?login=error');
   const { redirectUri, stateCookie } = oauthConfig(request, provider);
   const expected = request.cookies.get(stateCookie.name)?.value;
-  // 콜백 쿼리로 목적지를 바꾸지 않고, 서버가 발급한 state 쿠키에서 두 경로만 구분한다.
-  const booking = expected?.startsWith(bookingPrefix);
-  const error = redirect(
-    origin + (booking ? '/booking?login=error' : '/?login=error'),
-  );
+  // 로그인 시작 시 서버가 발급한 state 쿠키에서 허용된 화면만 복원한다.
+  const from = loginPages.find((page) => expected?.startsWith(page + '.'));
+  const error = loginRedirect(origin, from, 'error');
   const expired = { ...stateCookie, value: '', maxAge: 0 };
   error.cookies.set(expired);
   try {
@@ -128,9 +133,7 @@ export async function finishLogin(request: NextRequest, provider: string) {
       typeof data.doOnboarding !== 'boolean'
     )
       return error;
-    const response = redirect(
-      origin + (booking ? '/booking?login=success' : '/?login=success'),
-    );
+    const response = loginRedirect(origin, from, 'success');
     response.cookies.set(expired);
     writeSession(request, response, newSession(data));
     return response;

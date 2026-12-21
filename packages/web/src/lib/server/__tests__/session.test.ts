@@ -1,6 +1,6 @@
 /**
  * @file session.test.ts
- * @description 웹 인증과 세션 종료, 코스 스트림 및 예약 제휴 API의 요청 전달을 검증합니다.
+ * @description 웹 인증과 세션 종료, 취향 조회, 코스 스트림 및 예약 제휴 API의 요청 전달을 검증합니다.
  * @jest-environment node
  */
 import { NextRequest, type NextResponse } from 'next/server';
@@ -373,6 +373,58 @@ it('공개 여행지 조회에는 인증 헤더와 쿠키를 전달하지 않는
   });
   expect(headers?.has('cookie')).toBe(false);
   expect(headers?.has('authorization')).toBe(false);
+});
+
+it('취향 조회는 로그인한 본인의 세션만 사용하며 사진 분석 요청은 허용하지 않는다', async () => {
+  const target = 'users/me/taste-profile';
+  const cookie = await login();
+  const calls = jest.fn();
+  const data = { intro: '골목을 즐기는 여행자', hashtags: ['산책'] };
+  server.use(
+    http.get(api + '/api/' + target, ({ request }) => {
+      calls(
+        request.url,
+        request.headers.get('authorization'),
+        request.headers.get('cookie'),
+      );
+      return HttpResponse.json({ status: 200, data });
+    }),
+  );
+  const lookup = request(target + '?userId=ignored', cookie);
+  lookup.headers.delete('origin');
+  lookup.headers.set('authorization', 'Bearer ignored');
+  const result = await GET(lookup);
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toContain('no-store');
+  expect(await result.json()).toEqual({ status: 200, data });
+  expect((await GET(request(target))).status).toBe(401);
+  const otherSite = request(target, cookie, 'GET', undefined, {
+    origin: 'https://other.test',
+  });
+  expect((await GET(otherSite)).status).toBe(403);
+  expect(
+    (await POST(request(target + '/analysis', cookie, 'POST', '{}'))).status,
+  ).toBe(404);
+  expect(calls.mock.calls).toEqual([
+    [api + '/api/' + target, 'Bearer access', null],
+  ]);
+});
+
+it('저장된 취향이 없으면 백엔드의 404 안내를 유지한다', async () => {
+  const target = 'users/me/taste-profile';
+  const response = {
+    status: 404,
+    message: '저장된 성향 프로필이 없습니다.',
+    data: null,
+  };
+  server.use(
+    http.get(api + '/api/' + target, () =>
+      HttpResponse.json(response, { status: 404 }),
+    ),
+  );
+  const result = await GET(request(target, await login()));
+  expect(result.status).toBe(404);
+  expect(await result.json()).toEqual(response);
 });
 
 const emptyPage = { items: [], page: 2, totalCount: 0, hasMore: false };
