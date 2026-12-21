@@ -203,7 +203,7 @@ interface Props {
   kind: BookingKind;
   context: BookingContext;
   source?: BookingSource;
-  login?: 'success' | 'error';
+  login?: 'success' | 'error' | 'cancelled';
   openPartner?: (url: string) => void;
 }
 const navigate = (url: string) => window.location.assign(url);

@@ -30,7 +30,11 @@ export default async function BookingPage({
       <Booking
         key={params.toString()}
         {...parseBooking(params)}
-        login={login === 'success' || login === 'error' ? login : undefined}
+        login={
+          login === 'success' || login === 'error' || login === 'cancelled'
+            ? login
+            : undefined
+        }
       />
       <Footer />
     </>

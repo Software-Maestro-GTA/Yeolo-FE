@@ -39,7 +39,7 @@ beforeAll(() => {
     NEXT_PUBLIC_API_URL: api,
     NEXT_PUBLIC_SITE_URL: origin,
     GOOGLE_CLIENT_ID: 'google-test',
-    APPLE_SERVICES_ID: 'apple-test',
+    APPLE_SERVICES_ID: 'com.yeolo-travel.web',
     WEB_SESSION_SECRET: 'a'.repeat(32),
   };
   server.events.on('request:start', ({ request }) => {
@@ -283,22 +283,68 @@ it('잘못된 state로 인증 코드를 교환하지 않는다', async () => {
   expect(spy).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['https://www.yeolo.app', ''],
+  ['https://www.yeolo.app', '   '],
+  ['https://www.yeolo.app', 'ios.apps.googleusercontent.com'],
+  ['http://www.yeolo.app', 'com.yeolo-travel.web'],
+  ['https://localhost:3000', 'com.yeolo-travel.web'],
+  ['https://127.0.0.1', 'com.yeolo-travel.web'],
+])(
+  'Apple 웹 로그인 설정이 유효하지 않으면 Google만 제공한다 (%s, %s)',
+  async (site, id) => {
+    const previous = process.env;
+    process.env = {
+      ...previous,
+      NEXT_PUBLIC_SITE_URL: site,
+      APPLE_SERVICES_ID: id,
+    };
+    try {
+      const providers = await (await session(request('session'))).json();
+      expect(providers.providers).toEqual(['google']);
+      const result = await start(request('session/apple'), context('apple'));
+      expect(result.headers.get('location')).toBe(site + '/?login=error');
+      expect(result.headers.has('set-cookie')).toBe(false);
+    } finally {
+      process.env = previous;
+    }
+  },
+);
+
 it('Apple form_post가 사용한 state를 지우고 POST 본문을 재전송하지 않는다', async () => {
   const auth = await start(request('session/apple'), context('apple'));
   const url = new URL(auth.headers.get('location')!);
+  expect(url.origin + url.pathname).toBe(
+    'https://appleid.apple.com/auth/authorize',
+  );
+  expect(url.searchParams.get('client_id')).toBe('com.yeolo-travel.web');
+  expect(url.searchParams.get('redirect_uri')).toBe(
+    origin + '/api/session/apple/callback',
+  );
+  expect(url.searchParams.get('response_type')).toBe('code');
   expect(url.searchParams.get('response_mode')).toBe('form_post');
   expect(auth.headers.get('set-cookie')).toMatch(/SameSite=None/i);
   server.use(
-    http.post(api + '/api/auth/apple', () =>
-      HttpResponse.json({
+    http.post(api + '/api/auth/apple', async ({ request }) => {
+      expect(await request.json()).toEqual({
+        code: 'code',
+        redirectUri: origin + '/api/session/apple/callback',
+      });
+      return HttpResponse.json({
         status: 200,
-        data: { user, doOnboarding: false, ...tokens },
-      }),
-    ),
+        data: {
+          user: { ...user, displayName: null, provider: 'apple' },
+          doOnboarding: false,
+          ...tokens,
+        },
+      });
+    }),
   );
   const form = new URLSearchParams({
     state: url.searchParams.get('state')!,
     code: 'code',
+    user: '{"name":{"firstName":"테스트"}}',
+    id_token: 'untrusted',
   });
   const callback = await apple(
     request('session/apple/callback', cookies(auth), 'POST', form.toString(), {
@@ -310,6 +356,11 @@ it('Apple form_post가 사용한 state를 지우고 POST 본문을 재전송하�
   expect(callback.status).toBe(303);
   expect(callback.headers.get('location')).toBe(origin + '/?login=success');
   expect(callback.headers.get('set-cookie')).toContain('Max-Age=0');
+  expect(callback.cookies.has('__Host-yeolo')).toBe(true);
+  const data = await (
+    await session(request('session', cookies(callback)))
+  ).json();
+  expect(data.user).toEqual({ userId: user.userId, displayName: null });
 });
 
 it('세션 없는 요청, 외부 사이트의 변경 요청과 허용하지 않은 경로를 차단한다', async () => {

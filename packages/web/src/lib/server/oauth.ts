@@ -3,6 +3,7 @@
  * @description 일회성 OAuth state를 검증하고 Yeolo 세션 발급 후 홈, 예약 또는 내 취향 화면으로 복귀합니다.
  */
 import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import type { GoogleLoginResponse, AppleLoginResponse } from '@yeolo/common';
 import {
@@ -18,14 +19,39 @@ export type ProviderContext = { params: Promise<{ provider: string }> };
 const loginPages = ['booking', 'taste'] as const;
 export type LoginPage = (typeof loginPages)[number];
 
-/** @returns 웹 및 백엔드에 설정된 소셜 로그인 목록 */
+// Apple은 웹 콜백으로 HTTPS 도메인만 허용합니다. 앱용 Google ID 오설정도 걸러냅니다.
+function appleServicesId(request: NextRequest) {
+  const id = process.env.APPLE_SERVICES_ID?.trim();
+  if (
+    !id ||
+    !/^[a-z0-9.-]+$/i.test(id) ||
+    /\.googleusercontent\.com$/i.test(id)
+  )
+    return;
+  const { protocol, hostname } = new URL(siteOrigin(request));
+  if (
+    protocol !== 'https:' ||
+    !hostname.includes('.') ||
+    isIP(hostname) ||
+    hostname.endsWith('.localhost')
+  )
+    return;
+  return id;
+}
+
+function loginClients(request: NextRequest) {
+  const clients = new Map<string, string>();
+  if (!canStartSession(request)) return clients;
+  if (process.env.GOOGLE_CLIENT_ID)
+    clients.set('google', process.env.GOOGLE_CLIENT_ID);
+  const apple = appleServicesId(request);
+  if (apple) clients.set('apple', apple);
+  return clients;
+}
+
+/** @returns 웹에서 인증을 시작할 수 있는 로그인 방식 */
 export function providers(request: NextRequest) {
-  const configured: string[] = [];
-  if (!canStartSession(request)) return configured;
-  if (process.env.GOOGLE_CLIENT_ID) configured.push('google');
-  if (process.env.APPLE_SERVICES_ID && siteOrigin(request).startsWith('https:'))
-    configured.push('apple');
-  return configured;
+  return Array.from(loginClients(request).keys());
 }
 
 function oauthConfig(request: NextRequest, provider: string) {
@@ -53,7 +79,7 @@ function redirect(url: string | URL) {
 function loginRedirect(
   origin: string,
   from: LoginPage | undefined,
-  result: 'success' | 'error',
+  result: 'success' | 'error' | 'cancelled',
 ) {
   return redirect(origin + '/' + (from ?? '') + '?login=' + result);
 }
@@ -62,8 +88,8 @@ function loginRedirect(
 export function authorize(request: NextRequest, provider: string) {
   const source = request.nextUrl.searchParams.get('from');
   const from = loginPages.find((page) => page === source);
-  if (!providers(request).includes(provider))
-    return loginRedirect(siteOrigin(request), from, 'error');
+  const clientId = loginClients(request).get(provider);
+  if (!clientId) return loginRedirect(siteOrigin(request), from, 'error');
   const { redirectUri, stateCookie } = oauthConfig(request, provider);
   const apple = provider === 'apple';
   const target = new URL(
@@ -74,9 +100,7 @@ export function authorize(request: NextRequest, provider: string) {
   const state =
     (from ? from + '.' : '') + randomBytes(32).toString('base64url');
   target.search = new URLSearchParams({
-    client_id: apple
-      ? process.env.APPLE_SERVICES_ID!
-      : process.env.GOOGLE_CLIENT_ID!,
+    client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: apple ? 'name email' : 'openid email profile',
@@ -108,14 +132,13 @@ export async function finishLogin(request: NextRequest, provider: string) {
       : request.nextUrl.searchParams;
     const code = params.get('code');
     const state = params.get('state');
-    if (
-      params.has('error') ||
-      !state ||
-      state !== expected ||
-      typeof code !== 'string' ||
-      !code
-    )
-      return error;
+    if (!state || state !== expected) return error;
+    if (apple && params.get('error') === 'user_cancelled_authorize') {
+      const cancelled = loginRedirect(origin, from, 'cancelled');
+      cancelled.cookies.set(expired);
+      return cancelled;
+    }
+    if (params.has('error') || typeof code !== 'string' || !code) return error;
     const result = await backend('/api/auth/' + provider, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

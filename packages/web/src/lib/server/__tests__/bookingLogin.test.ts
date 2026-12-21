@@ -43,7 +43,7 @@ beforeAll(() => {
     NEXT_PUBLIC_SITE_URL: origin,
     NEXT_PUBLIC_API_URL: api,
     GOOGLE_CLIENT_ID: 'google-test',
-    APPLE_SERVICES_ID: 'apple-test',
+    APPLE_SERVICES_ID: 'com.yeolo-travel.web',
     WEB_SESSION_SECRET: 'a'.repeat(32),
   };
   server.listen({ onUnhandledRequest: 'error' });
@@ -121,6 +121,28 @@ it.each([
   );
   expect(result.headers.get('set-cookie')).toContain('Max-Age=0');
 });
+
+it.each(['', 'booking', 'taste'])(
+  'Apple 취소 시 유효한 state로만 원래 화면(%s)에 복귀한다',
+  async (from) => {
+    const { finish } = start('apple', from);
+    const cancel = { error: 'user_cancelled_authorize', code: '' };
+    const result = await finish(cancel);
+    expect(result.headers.get('location')).toBe(
+      origin + '/' + from + '?login=cancelled',
+    );
+    expect(result.cookies.has('__Host-yeolo')).toBe(false);
+    expect(result.headers.get('set-cookie')).toContain('Max-Age=0');
+    const invalid = await start('apple', from).finish({
+      ...cancel,
+      state: 'invalid',
+    });
+    expect(invalid.headers.get('location')).toBe(
+      origin + '/' + from + '?login=error',
+    );
+    expect(exchange).not.toHaveBeenCalled();
+  },
+);
 
 it('외부 경로와 콜백의 예약 표시를 무시하고 기본 홈으로 돌아온다', async () => {
   const { finish } = start('google', 'https://untrusted.test/booking');

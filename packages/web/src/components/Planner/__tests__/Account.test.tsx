@@ -416,6 +416,25 @@ it('내 취향 로그인은 취향 결과 조회를 안내하고 같은 페이�
   expect(ui.getByText(/취향 분석 결과/)).toBeTruthy();
 });
 
+it('Apple 인증을 취소하면 홈에 복귀하고 로그인 오류나 실패 이벤트를 남기지 않는다', async () => {
+  await beginLogin('apple');
+  history.replaceState(null, '', '/?login=cancelled');
+  server.use(
+    http.get(session, () =>
+      HttpResponse.json({ user: null, providers: ['apple'] }),
+    ),
+  );
+  const ui = render(<Planner />);
+  fireEvent.click(await ui.findByRole('button', { name: '로그인' }));
+  const apple = await ui.findByRole('link', { name: 'Apple로 시작하기' });
+  expect(apple.getAttribute('href')).toBe('/api/session/apple');
+  expect(location.search).toBe('');
+  expect(ui.queryByText(/로그인을 완료하지 못했어요/)).toBeNull();
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['auth_start', { method: 'apple', source: 'login' }],
+  ]);
+});
+
 it('OAuth 복귀와 회원 세션이 모두 확인된 경우에만 로그인 성공을 한 번 집계한다', async () => {
   await beginLogin('google');
   const events = [['auth_start', { method: 'google', source: 'login' }]];

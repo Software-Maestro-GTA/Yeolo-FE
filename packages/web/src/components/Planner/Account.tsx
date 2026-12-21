@@ -148,7 +148,11 @@ export function Account({
               {auth.session.providers.map((provider) => (
                 <a
                   key={provider}
-                  className='plan-secondary'
+                  className={
+                    provider === 'apple'
+                      ? 'plan-secondary plan-apple-login'
+                      : 'plan-secondary'
+                  }
                   href={
                     '/api/session/' + provider + (from ? '?from=' + from : '')
                   }
@@ -174,7 +178,11 @@ export function Account({
                     </>
                   ) : (
                     <>
-                      <AppleIcon />
+                      <AppleIcon
+                        aria-hidden='true'
+                        size={22}
+                        className='shrink-0'
+                      />
                       Apple로 시작하기
                     </>
                   )}

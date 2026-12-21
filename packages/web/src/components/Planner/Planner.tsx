@@ -203,7 +203,7 @@ export function Planner() {
     const restored = takeDraft();
     if (restored) setDraft(restored.draft);
     const login = new URLSearchParams(location.search).get('login');
-    if (login === 'success' || login === 'error')
+    if (login === 'success' || login === 'error' || login === 'cancelled')
       updatePlannerHistory('', 'replace');
     if (login === 'error') {
       setMessage('로그인을 완료하지 못했어요. 다시 시도해 주세요.');

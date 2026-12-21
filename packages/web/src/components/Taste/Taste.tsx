@@ -193,7 +193,8 @@ export function Taste() {
   useEffect(() => {
     const url = new URL(location.href);
     const login = url.searchParams.get('login');
-    if (login !== 'success' && login !== 'error') return;
+    if (login !== 'success' && login !== 'error' && login !== 'cancelled')
+      return;
     url.searchParams.delete('login');
     history.replaceState(history.state, '', url);
     if (login === 'error') {

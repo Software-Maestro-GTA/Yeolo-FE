@@ -227,6 +227,14 @@
 .plan-secondary:hover {
   background: var(--bg-soft);
 }
+.plan-apple-login {
+  color: var(--white);
+  background: var(--color-black);
+  border-color: var(--color-black);
+}
+.plan-apple-login:hover {
+  background: var(--navy);
+}
 .trip-picks {
   margin-top: 22px;
   gap: 9px;

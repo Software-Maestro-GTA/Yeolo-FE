@@ -41,7 +41,11 @@ packages/web/
 
 `redirect_uri_mismatch`가 표시되면 Google Cloud에서 `GOOGLE_CLIENT_ID`와 일치하는 웹 클라이언트를 선택합니다. 승인된 리디렉션 URI에 접속한 웹 주소의 프로토콜, 호스트, 포트와 위 콜백 경로가 정확히 일치하는지 확인합니다. 로컬 주소와 운영 주소를 각각 등록하고, 로그인 후 코스 만들기 화면에서 여행 조건이 복원되는지 확인합니다.
 
-[Apple 웹 로그인](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web)을 사용하면 서비스 도메인과 `{NEXT_PUBLIC_SITE_URL}/api/session/apple/callback`을 등록합니다. Apple의 `form_post` 콜백에는 HTTPS가 필요합니다. 백엔드가 네이티브 앱 ID 하나만 사용 중이면 `APPLE_SERVICES_ID`를 비워 둡니다.
+[Apple 웹 로그인](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web)은 여로 앱의 Primary App ID에 연결된 Services ID를 사용합니다. 운영 도메인은 `www.yeolo.app`, Return URL은 `https://www.yeolo.app/api/session/apple/callback`입니다. Apple의 `form_post` 콜백에는 등록된 HTTPS 도메인이 필요해 localhost와 IP 주소에서는 Apple 버튼을 숨깁니다.
+
+1. Yeolo-BE의 GitHub Actions `production` 환경에 `APPLE_SERVICES_ID=com.yeolo-travel.web`과 `APPLE_WEB_REDIRECT_URIS=https://www.yeolo.app/api/session/apple/callback`을 등록합니다. 기존 허용 주소가 있으면 쉼표로 추가합니다. 기존 앱의 `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`와 Secret인 `APPLE_PRIVATE_KEY`를 유지하고 서버를 배포합니다.
+2. Vercel Production에 `APPLE_SERVICES_ID=com.yeolo-travel.web`을 설정하고 `NEXT_PUBLIC_SITE_URL=https://www.yeolo.app` 및 기존 API 주소와 웹 세션 키를 확인한 뒤 재배포합니다. 개인키는 웹에 등록하지 않습니다. 서버 준비 전에는 웹의 Services ID를 비워 둡니다.
+3. 로그아웃한 브라우저로 홈, 예약, 내 취향에서 Apple 로그인을 시작합니다. 취소 시 원래 화면에 오류 없이 복귀하고, 로그인 시 기존 앱 계정의 코스와 취향이 표시되는지 확인합니다.
 
 Yeolo-BE의 `GOOGLE_WEB_REDIRECT_URIS`와 `APPLE_WEB_REDIRECT_URIS`에도 각 공급자에 등록한 콜백 주소를 정확히 입력합니다. 주소가 여러 개이면 쉼표로 구분합니다.
 
