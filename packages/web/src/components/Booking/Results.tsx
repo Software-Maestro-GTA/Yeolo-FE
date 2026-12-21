@@ -8,6 +8,32 @@ import type { BookingProduct } from '@yeolo/common';
 import { ArrowRightIcon } from '@/components/Icons';
 import type { useBookingSearch } from './useBookingSearch';
 
+/** 상품 조회 중에는 실제 가격이나 이전 검색 상품을 노출하지 않고 그리드만 표시합니다. */
+export function ResultsLoading() {
+  return (
+    <div
+      className='site-container reserve-below'
+      role='status'
+      aria-label='예약 상품 검색 중'>
+      <h2>예약 상품을 찾고 있어요</h2>
+      <div
+        className='reserve-grid pointer-events-none motion-safe:animate-pulse'
+        aria-hidden>
+        {[0, 1, 2, 3].map((index) => (
+          <div className='reserve-product' key={index}>
+            <div className='reserve-product-photo' />
+            <div className='flex flex-1 flex-col gap-2 p-4'>
+              <div className='h-5 rounded bg-surface' />
+              <div className='h-5 w-3/4 rounded bg-surface' />
+              <div className='mt-6 h-5 w-1/2 rounded bg-surface' />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Photo({ source, hotel }: { source?: string | null; hotel: boolean }) {
   const [failed, setFailed] = useState(false);
   return (

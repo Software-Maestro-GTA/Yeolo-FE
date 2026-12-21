@@ -3,6 +3,12 @@
  * @description 여로의 마이리얼트립 검색 조건, 지역·공항 확인과 예약 로그인 복귀 처리.
  */
 import {
+  isServer,
+  QueryObserver,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
+import {
   createMyRealTripClient,
   isBookingDate,
   MyRealTripError,
@@ -36,6 +42,77 @@ export type Draft = {
 };
 export type ProductQuery = BookingHotelQuery | string;
 export const client = () => createMyRealTripClient(window.location.origin);
+const placeLifetime = 60 * 60 * 1000;
+
+/** @returns 자동 완성과 실제 검색이 공유하는 계정별 공항·숙박 지역 조회기. */
+export function createPlaceSearch(queryClient: QueryClient, userId?: string) {
+  const airportKey = (keyword: string) => [
+    'booking',
+    userId,
+    'airports',
+    keyword.trim(),
+  ];
+  const regionKey = (keyword: string, domestic: boolean) => [
+    'booking',
+    userId,
+    'regions',
+    keyword.trim(),
+    domestic,
+  ];
+
+  async function read<T>(
+    queryKey: QueryKey,
+    request: (signal: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    const options = {
+      queryKey,
+      staleTime: placeLifetime,
+      gcTime: isServer ? Infinity : placeLifetime,
+      retry: false,
+      networkMode: 'always' as const,
+      queryFn: ({ signal }: { signal: AbortSignal }) => request(signal),
+    };
+    // 자동 완성이 닫혀도 검색이 같은 요청을 기다린다면 전송을 유지합니다.
+    // 마지막 구독이 사라질 때 TanStack Query가 공용 요청 신호를 취소합니다.
+    const observer = new QueryObserver(queryClient, {
+      ...options,
+      enabled: false,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    signal?.addEventListener('abort', unsubscribe, { once: true });
+    try {
+      return await queryClient.fetchQuery(options);
+    } finally {
+      signal?.removeEventListener('abort', unsubscribe);
+      unsubscribe();
+    }
+  }
+
+  return {
+    hasData(area: SearchArea, keyword: string, domestic: boolean) {
+      const key =
+        area === 'region' ? regionKey(keyword, domestic) : airportKey(keyword);
+      return queryClient.getQueryData(key) !== undefined;
+    },
+    searchAirports(keyword: string, signal?: AbortSignal) {
+      return read(
+        airportKey(keyword),
+        (shared) => client().searchAirports(keyword, shared),
+        signal,
+      );
+    },
+    searchRegions(keyword: string, domestic: boolean, signal: AbortSignal) {
+      return read(
+        regionKey(keyword, domestic),
+        (shared) => client().searchRegions(keyword, domestic, shared),
+        signal,
+      );
+    },
+  };
+}
+export type PlaceSearch = ReturnType<typeof createPlaceSearch>;
 
 /** @returns 진입한 탭과 여행 조건으로 채운 예약 검색 양식. */
 export function initialDraft(
@@ -88,20 +165,21 @@ function airportChoice({ airport }: BookingAirport): Choice {
 
 /** 사용자가 고른 코드 또는 검색 응답의 식별자만 예약 API에 전달합니다. */
 export async function choices(
+  places: PlaceSearch,
   area: SearchArea,
   keyword: string,
   domestic: boolean,
   signal: AbortSignal,
 ) {
   if (area === 'region') {
-    const regions = await client().searchRegions(keyword, domestic, signal);
+    const regions = await places.searchRegions(keyword, domestic, signal);
     return regions.map<Choice>((r) => ({
       text: r.name,
       regionId: r.regionId,
       detail: r.subName,
     }));
   }
-  return (await client().searchAirports(keyword, signal)).map(airportChoice);
+  return (await places.searchAirports(keyword, signal)).map(airportChoice);
 }
 
 export class SelectionError extends Error {
@@ -115,6 +193,7 @@ export class SelectionError extends Error {
 
 /** 인천 출발과 코스에서 제공한 도착 공항은 앱과 같은 우선순위를 적용합니다. */
 async function airportCode(
+  places: PlaceSearch,
   d: Draft,
   area: 'departure' | 'arrival',
   signal: AbortSignal,
@@ -127,10 +206,10 @@ async function airportCode(
     d.trip.arrivalAirportName &&
     text === d.trip.arrivalAirportName
   ) {
-    const found = await resolveCourseArrivalAirport(d.trip, signal, client());
+    const found = await resolveCourseArrivalAirport(d.trip, signal, places);
     if (found) return found.airport.code;
   } else {
-    const list = await choices(area, text, false, signal);
+    const list = await choices(places, area, text, false, signal);
     const exact = list.find(
       (option) =>
         option.code === text.trim().toUpperCase() ||
@@ -146,9 +225,28 @@ async function airportCode(
     outcome,
   );
 }
-export async function flightLink(d: Draft, signal: AbortSignal) {
-  const depAirportCd = await airportCode(d, 'departure', signal);
-  const arrAirportCd = await airportCode(d, 'arrival', signal);
+/** 출발·도착을 동시에 조회하고 공항 두 곳이 확정된 경우에만 새 링크를 요청합니다. */
+export async function flightLink(
+  places: PlaceSearch,
+  d: Draft,
+  signal: AbortSignal,
+) {
+  const [departure, arrival] = await Promise.allSettled([
+    airportCode(places, d, 'departure', signal),
+    airportCode(places, d, 'arrival', signal),
+  ]);
+  signal.throwIfAborted();
+  // 반대편 공항이 먼저 검색에 실패해도 401 응답은 누락하지 않습니다.
+  if (
+    arrival.status === 'rejected' &&
+    arrival.reason instanceof MyRealTripError &&
+    arrival.reason.status === 401
+  )
+    throw arrival.reason;
+  if (departure.status === 'rejected') throw departure.reason;
+  if (arrival.status === 'rejected') throw arrival.reason;
+  const depAirportCd = departure.value;
+  const arrAirportCd = arrival.value;
   if (depAirportCd === arrAirportCd)
     throw new SelectionError('출발 공항과 도착 공항은 달라야 해요.');
   return client().createFlightLink(
@@ -163,12 +261,19 @@ export async function flightLink(d: Draft, signal: AbortSignal) {
   );
 }
 export async function hotelQuery(
+  places: PlaceSearch,
   d: Draft,
   signal: AbortSignal,
 ): Promise<BookingHotelQuery> {
   let id = d.region.regionId;
   if (id == null) {
-    const list = await choices('region', d.region.text, d.domestic, signal);
+    const list = await choices(
+      places,
+      'region',
+      d.region.text,
+      d.domestic,
+      signal,
+    );
     const exact = list.filter((option) => option.text === d.region.text.trim());
     id =
       list.length === 1

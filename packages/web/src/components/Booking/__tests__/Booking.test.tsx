@@ -144,6 +144,93 @@ it('코스의 공항과 기간, 선택한 인원으로 왕복 항공권을 연�
   );
 });
 
+it('출발·도착 공항은 병렬로 확인하고 재검색 시 제휴 링크만 새로 발급한다', async () => {
+  const lookups: string[] = [];
+  const open = jest.fn();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(api + 'airports', async ({ request }) => {
+      const name = new URL(request.url).searchParams.get('keyword')!;
+      lookups.push(name);
+      await pending;
+      return ok({
+        airports: [{ airport: { code: name === '인천' ? 'ICN' : 'CJU' } }],
+      });
+    }),
+    http.post(api + 'flights/link', () =>
+      ok({ url: 'https://myrealt.rip/flight' }),
+    ),
+  );
+  const ui = render(
+    <Booking kind='flight' context={context} openPartner={open} />,
+  );
+  await ui.findByText('내 계정');
+  const search = ui.getByRole('button', { name: '항공권 검색' });
+  fireEvent.click(search);
+  try {
+    await waitFor(() =>
+      expect(lookups).toEqual(expect.arrayContaining(['인천', '제주국제공항'])),
+    );
+  } finally {
+    release();
+  }
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now');
+  try {
+    clock.mockReturnValue(now + 59 * 60_000);
+    fireEvent.click(search);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(lookups).toHaveLength(2);
+    clock.mockReturnValue(now + 60 * 60_000);
+    fireEvent.click(search);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(3));
+    expect(lookups).toHaveLength(4);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('자동 완성에서 찾은 지역을 재사용하되 숙박 요금은 매번 다시 조회한다', async () => {
+  const regions = jest.fn();
+  let price = 0;
+  server.use(
+    http.get(api + 'regions', ({ request }) => {
+      regions(new URL(request.url).searchParams.get('isDomestic'));
+      return ok({ regions: [{ regionId: 45, name: '제주' }] });
+    }),
+    http.get(api + 'hotels', () => {
+      price += 1000;
+      return ok({
+        items: [{ ...item, salePrice: price }],
+        hasMore: false,
+        page: 1,
+        totalCount: 1,
+      });
+    }),
+  );
+  const ui = render(<Booking kind='hotel' context={context} />);
+  await ui.findByText('내 계정');
+  const input = ui.getByRole('combobox', { name: '숙박 지역' });
+  fireEvent.focus(input);
+  await ui.findByRole('option', { name: '제주' });
+  fireEvent.blur(input);
+  const search = ui.getByRole('button', { name: '호텔 검색' });
+  fireEvent.click(search);
+  await ui.findByText('1,000원~');
+  fireEvent.click(search);
+  await ui.findByText('2,000원~');
+  fireEvent.click(ui.getByRole('button', { name: '해외' }));
+  fireEvent.change(input, { target: { value: '제주' } });
+  fireEvent.blur(input);
+  fireEvent.click(search);
+  await ui.findByText('3,000원~');
+  expect(regions.mock.calls).toEqual([['true'], ['false']]);
+});
+
 it('항공권과 호텔은 기간을 공유하고 달력에서 취소한 변경은 적용하지 않는다', async () => {
   const ui = render(<Booking kind='flight' context={context} />);
   await ui.findByText('내 계정');
@@ -398,6 +485,51 @@ it('예약 조회 중 세션이 종료되면 재로그인을 안내한다', asyn
   expect(window.location.search).not.toContain('city');
 });
 
+it('출발 공항을 찾지 못해도 도착 공항의 세션 만료를 처리한다', async () => {
+  server.use(
+    http.get(api + 'airports', ({ request }) =>
+      new URL(request.url).searchParams.get('keyword') === '인천'
+        ? ok({ airports: [] })
+        : denied(),
+    ),
+  );
+  const ui = render(<Booking kind='flight' context={context} />);
+  await ui.findByText('내 계정');
+  fireEvent.click(ui.getByRole('button', { name: '항공권 검색' }));
+  await ui.findByText(/다시 로그인/);
+  expect(ui.queryByText('내 계정')).toBeNull();
+  expect(trackOutbound).not.toHaveBeenCalled();
+});
+
+it('자동 완성의 포커스를 잃어도 같은 지역을 조회 중인 검색이 취소될 때까지 요청을 유지한다', async () => {
+  const started = jest.fn();
+  const aborted = jest.fn();
+  server.use(
+    http.get(api + 'regions', async ({ request }) => {
+      started();
+      await new Promise<void>((resolve) =>
+        request.signal.addEventListener('abort', () => {
+          aborted();
+          resolve();
+        }),
+      );
+      return HttpResponse.error();
+    }),
+  );
+  const ui = render(<Booking kind='hotel' context={context} />);
+  await ui.findByText('내 계정');
+  const input = ui.getByRole('combobox', { name: '숙박 지역' });
+  fireEvent.focus(input);
+  await waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+  fireEvent.submit(input.closest('form')!);
+  fireEvent.blur(input);
+  expect(aborted).not.toHaveBeenCalled();
+  fireEvent.click(ui.getByRole('button', { name: '항공권' }));
+  await waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(ui.queryByRole('alert')).toBeNull();
+});
+
 it.each([
   ['hotel', '호텔 검색'],
   ['flight', '항공권 검색'],
@@ -450,6 +582,13 @@ it('지역 식별자가 0인 호텔도 조회하고, 한도 초과는 로그아�
 
 it('출발지와 같은 공항은 링크를 만들지 않고 다른 공항을 선택하도록 안내한다', async () => {
   const open = jest.fn();
+  const lookup = jest.fn();
+  server.use(
+    http.get(api + 'airports', () => {
+      lookup();
+      return ok({ airports: [{ airport: { code: 'ICN' } }] });
+    }),
+  );
   const ui = render(
     <Booking
       kind='flight'
@@ -460,6 +599,7 @@ it('출발지와 같은 공항은 링크를 만들지 않고 다른 공항을 �
   await ui.findByText('내 계정');
   fireEvent.click(ui.getByRole('button', { name: '항공권 검색' }));
   expect((await ui.findByRole('alert')).textContent).toContain('달라야');
+  expect(lookup).toHaveBeenCalledTimes(1);
   expect(open).not.toHaveBeenCalled();
   const fallback = ui.getByRole('link', { name: /마이리얼트립에서 직접 찾기/ });
   fallback.addEventListener('click', (event) => event.preventDefault());
@@ -492,6 +632,7 @@ it('탭 전환 시 중단한 요청은 검색 결과로 집계하지 않고 새 
   await ui.findByText('내 계정');
   fireEvent.click(ui.getByRole('button', { name: '투어·티켓 검색' }));
   await waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+  expect(ui.getByRole('status', { name: '예약 상품 검색 중' })).toBeTruthy();
   const hotel = ui.getByRole('button', { name: '호텔' });
   fireEvent.click(hotel);
   fireEvent.click(hotel);

@@ -4,7 +4,7 @@
  */
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import type { BookingContext, BookingKind } from '@yeolo/common';
 import { Header } from '@/components/Header';
@@ -15,8 +15,14 @@ import { formatDate } from '@/components/Planner/trip';
 import { trackEvent } from '@/lib/analytics';
 import { PlaceField } from './PlaceField';
 import { TicketCoupons } from './TicketCoupons';
-import { Results } from './Results';
-import { initialDraft, saveBooking, takeBooking, type Draft } from './search';
+import { Results, ResultsLoading } from './Results';
+import {
+  createPlaceSearch,
+  initialDraft,
+  saveBooking,
+  takeBooking,
+  type Draft,
+} from './search';
 import { useBookingSearch } from './useBookingSearch';
 import { bookingHref, parseBooking, type BookingSource } from './links';
 import '../Planner/planner.css';
@@ -228,8 +234,13 @@ export function Booking({
     setDialog(true);
   }, [resetBooking]);
   const auth = useSession(promptLogin);
-  const { setMessage } = auth;
+  const { setMessage, queryClient } = auth;
   const signedIn = !!auth.session?.user;
+  const userId = auth.session?.user?.userId;
+  const places = useMemo(
+    () => createPlaceSearch(queryClient, userId),
+    [queryClient, userId],
+  );
   const { kind } = draft;
   const flight = kind === 'flight';
   const hotel = kind === 'hotel';
@@ -239,6 +250,7 @@ export function Booking({
     entry_source: draft.source ?? 'unknown',
   } as const;
   const search = useBookingSearch({
+    places,
     onExpired: auth.expire,
     openPartner,
     booking,
@@ -307,10 +319,15 @@ export function Booking({
     setMessage('');
     setDialog(true);
   }
-  const locationProps = { enabled: signedIn, onExpired: auth.expire };
+  const locationProps = { places, enabled: signedIn, onExpired: auth.expire };
   return (
     <>
-      <Header active='booking' signedIn={signedIn} onAccount={openAccount} />
+      <Header
+        active='booking'
+        signedIn={auth.session ? signedIn : undefined}
+        sessionFailed={auth.failed}
+        onAccount={openAccount}
+      />
       <main id='main-content' className='reserve' tabIndex={-1}>
         <div className='reserve-sky'>
           <div className='site-container'>
@@ -474,7 +491,13 @@ export function Booking({
             )}
           </div>
         </div>
-        {search.result ? <Results {...search} /> : <Ideas choose={choose} />}
+        {search.result ? (
+          <Results {...search} />
+        ) : !flight && search.busy === 'search' ? (
+          <ResultsLoading />
+        ) : (
+          <Ideas choose={choose} />
+        )}
       </main>
       {dialog && (
         <Account

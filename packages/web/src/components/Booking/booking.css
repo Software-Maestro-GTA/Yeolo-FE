@@ -459,7 +459,7 @@
   .reserve-hotel .reserve-place,
   .reserve-ticket > .reserve-field,
   .reserve-examples,
-  .reserve-submit {
+  .reserve-fields > :last-child {
     grid-column: 1 / -1;
   }
   .reserve-examples {

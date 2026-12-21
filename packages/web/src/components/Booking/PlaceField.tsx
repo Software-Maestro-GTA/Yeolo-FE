@@ -4,9 +4,16 @@
  */
 import { useEffect, useId, useState } from 'react';
 import { MyRealTripError } from '@yeolo/common';
-import { choices, errorText, type Choice, type SearchArea } from './search';
+import {
+  choices,
+  errorText,
+  type Choice,
+  type PlaceSearch,
+  type SearchArea,
+} from './search';
 
 interface Props {
+  places: PlaceSearch;
   area: SearchArea;
   label: string;
   placeholder: string;
@@ -18,6 +25,7 @@ interface Props {
 }
 
 export function PlaceField({
+  places,
   area,
   label,
   placeholder,
@@ -41,9 +49,9 @@ export function PlaceField({
     setStatus('검색 중…');
     const controller = new AbortController();
     const { signal } = controller;
-    const timer = setTimeout(async () => {
+    async function load() {
       try {
-        const next = await choices(area, keyword, domestic, signal);
+        const next = await choices(places, area, keyword, domestic, signal);
         if (signal.aborted) return;
         setOptions(next);
         setStatus(
@@ -55,12 +63,15 @@ export function PlaceField({
           onExpired();
         else setStatus(errorText(error));
       }
-    }, 280);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (places.hasData(area, keyword, domestic)) void load();
+    else timer = setTimeout(load, 280);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [show, keyword, area, domestic, onExpired]);
+  }, [show, places, keyword, area, domestic, onExpired]);
   function pick(option: Choice) {
     select(option);
     setOpen(false);

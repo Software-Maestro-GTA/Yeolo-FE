@@ -20,12 +20,14 @@ import {
   searchProducts,
   SelectionError,
   type Draft,
+  type PlaceSearch,
   type ProductQuery,
 } from './search';
 
 type Results = BookingHotelPage & { query: ProductQuery };
 type Action = 'search' | 'more' | 'link';
 interface Props {
+  places: PlaceSearch;
   onExpired: () => void;
   openPartner: (url: string) => void;
   booking: {
@@ -35,7 +37,12 @@ interface Props {
 }
 
 /** @returns 검색 요청, 첫 페이지 결과와 검증된 제휴 링크 이동을 관리하는 상태와 핸들러. */
-export function useBookingSearch({ onExpired, openPartner, booking }: Props) {
+export function useBookingSearch({
+  places,
+  onExpired,
+  openPartner,
+  booking,
+}: Props) {
   const searchParams = { ...booking, search_mode: 'manual' };
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
@@ -132,7 +139,7 @@ export function useBookingSearch({ onExpired, openPartner, booking }: Props) {
     void run('search', async (signal) => {
       trackEvent('booking_search_started', searchParams);
       if (draft.kind === 'flight') {
-        const url = await flightLink(draft, signal);
+        const url = await flightLink(places, draft, signal);
         if (signal.aborted) return;
         trackEvent('booking_search_result', {
           ...searchParams,
@@ -142,7 +149,7 @@ export function useBookingSearch({ onExpired, openPartner, booking }: Props) {
       } else {
         const query =
           draft.kind === 'hotel'
-            ? await hotelQuery(draft, signal)
+            ? await hotelQuery(places, draft, signal)
             : draft.keyword.trim();
         if (!signal.aborted) await page(query, 1, signal);
       }
