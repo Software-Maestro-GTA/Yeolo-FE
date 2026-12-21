@@ -12,7 +12,6 @@ import {
   getCourseMapImageUrl,
   type ItineraryDay,
 } from '@yeolo/common';
-import { ArrowRightIcon, MapPinIcon } from '@/components/Icons';
 
 interface DayMapProps {
   day: ItineraryDay;
@@ -83,10 +82,8 @@ export function DayMap({ day, city, coverImageUrl }: DayMapProps) {
             aria-label={label}
             className='group grid min-w-0 flex-auto grid-cols-1 gap-3 rounded-2xl'>
             {links.length === 1 && image}
-            <span className='flex min-h-11 items-center justify-center gap-2 rounded-xl bg-bg-soft px-3 text-sm font-semibold text-blue-ink transition group-hover:bg-mint-light'>
-              <MapPinIcon className='size-4' aria-hidden />
+            <span className='flex min-h-11 items-center justify-center rounded-xl bg-bg-soft px-3 text-sm font-semibold text-blue-ink transition group-hover:bg-mint-light'>
               {label}
-              <ArrowRightIcon className='size-4 -rotate-45' aria-hidden />
             </span>
           </a>
         ))}

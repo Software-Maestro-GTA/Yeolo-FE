@@ -3,7 +3,7 @@
  * @description 코스 상세에서 일차별 지도와 장소, 예산 전환, 초대 링크 복사를 검증합니다.
  * @jest-environment node
  */
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -91,6 +91,8 @@ it('선택한 일차의 지도·번호순 방문지와 도착지 길찾기만 �
   const map = ui.getByRole('link', {
     name: 'Google 지도에서 1일차 방문지 보기',
   });
+  expect(map.textContent).toBe('Google 지도에서 1일차 방문지 보기');
+  expect(map.querySelector('svg')).toBeNull();
   expect(
     new URL(map.getAttribute('href')!).searchParams.get('place_ids'),
   ).toEqual('ChIJ_1,ChIJ_2');
@@ -226,7 +228,13 @@ it('초대 링크 발급이 거절되면 안내하고 재시도하면 링크를 
     }),
   );
   fireEvent.click(share);
+  const busyLabel = share.textContent;
   await waitFor(() => expect(copy).toHaveBeenCalledWith(shareUrl));
+  const success = await ui.findByText('공유 링크를 복사했어요.');
+  expect(busyLabel).toBe('공유 링크 복사');
+  expect(success.getAttribute('role')).toBe('status');
+  expect(success.classList.contains('sr-only')).toBe(true);
+  expect(share.textContent).toBe('공유 링크 복사');
   expect(ui.queryByRole('alert')).toBeNull();
   expect(jest.mocked(trackEvent).mock.calls).toEqual([
     ['course_share_started'],
@@ -280,8 +288,24 @@ it('클립보드 권한이 없으면 현재 웹의 초대 링크를 직접 복�
   const link = await ui.findByRole('textbox', { name: '코스 공유 링크' });
   expect(link.getAttribute('value')).toBe(origin + '/invite/token');
   copy.mockResolvedValue(undefined);
-  fireEvent.click(ui.getByRole('button', { name: '공유 링크 복사' }));
-  await ui.findByText('공유 링크를 복사했어요.');
+  const share = ui.getByRole('button', { name: '공유 링크 복사' });
+  expect(share.querySelector('svg rect')).toBeTruthy();
+  jest.useFakeTimers();
+  try {
+    await act(async () => {
+      fireEvent.click(share);
+    });
+    expect(ui.queryByRole('textbox', { name: '코스 공유 링크' })).toBeNull();
+    expect(ui.getByText('공유 링크를 복사했어요.')).toBeTruthy();
+    expect(share.querySelector('svg rect')).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(ui.queryByText('공유 링크를 복사했어요.')).toBeNull();
+    expect(share.querySelector('svg rect')).toBeTruthy();
+  } finally {
+    jest.useRealTimers();
+  }
   expect(copy).toHaveBeenCalledTimes(2);
   expect(jest.mocked(trackEvent).mock.calls).toEqual([
     ['course_share_started'],
