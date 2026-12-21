@@ -6,7 +6,7 @@
 
 import Image from 'next/image';
 import { useState } from 'react';
-import { calculateTotalDays } from '@yeolo/common';
+import { DateRangePicker } from './DateRangePicker';
 import {
   useCountries,
   useDestinations,
@@ -16,12 +16,9 @@ import { Sheet, Icon } from './controls';
 import {
   dateKey,
   formatDate,
-  duration,
   budgetLimits,
-  maxDays,
   money,
   type Destination,
-  type Dates,
   type Draft,
 } from './trip';
 
@@ -115,120 +112,6 @@ function Places({
           )}
         </div>
       </div>
-    </Sheet>
-  );
-}
-
-function Calendar({
-  dates,
-  onClose,
-  select,
-}: PickerProps & { dates: Dates; select: (dates: Dates) => void }) {
-  const now = new Date();
-  const today = dateKey(now);
-  const [{ start, end }, setRange] = useState(
-    dates.start < today ? { start: '', end: '' } : dates,
-  );
-  const [month, setMonth] = useState(
-    () => new Date((start || today).slice(0, 7) + '-01T12:00:00'),
-  );
-  const year = month.getFullYear(),
-    index = month.getMonth();
-  const move = (by: number) => setMonth(new Date(year, index + by, 1));
-  const distance = (year - now.getFullYear()) * 12 + index - now.getMonth();
-  const [warning, setWarning] = useState('');
-  const days = calculateTotalDays(start, end);
-  function choose(day: string) {
-    setWarning('');
-    if (!start || day < start || end) {
-      setRange({ start: day, end: '' });
-      return;
-    }
-    if ((calculateTotalDays(start, day) ?? 0) > maxDays) {
-      setWarning('여행은 최대 29일까지 선택할 수 있어요.');
-      return;
-    }
-    setRange({ start, end: day });
-  }
-  return (
-    <Sheet title='언제 떠나시나요?' onClose={onClose}>
-      <div className='plan-month'>
-        <button
-          type='button'
-          aria-label='이전 달'
-          className='plan-circle'
-          disabled={distance <= 0}
-          onClick={() => move(-1)}>
-          <Icon name='back' />
-        </button>
-        <strong aria-live='polite'>
-          {year}년 {index + 1}월
-        </strong>
-        <button
-          type='button'
-          aria-label='다음 달'
-          className='plan-circle'
-          disabled={distance >= 23}
-          onClick={() => move(1)}>
-          <Icon name='next' />
-        </button>
-      </div>
-      <div className='plan-grid'>
-        {Array.from('일월화수목금토', (d) => (
-          <span key={d}>{d}</span>
-        ))}
-        {Array.from({ length: month.getDay() }, (_, i) => (
-          <i key={i} />
-        ))}
-        {Array.from(
-          { length: new Date(year, index + 1, 0).getDate() },
-          (_, i) => {
-            const date = dateKey(new Date(year, index, i + 1));
-            return (
-              <button
-                key={date}
-                type='button'
-                aria-label={date}
-                aria-pressed={date === start || date === end}
-                className={date > start && date < end ? 'plan-between' : ''}
-                disabled={date < today}
-                onClick={() => choose(date)}>
-                {i + 1}
-              </button>
-            );
-          },
-        )}
-      </div>
-      <div className='plan-month text-sm text-muted'>
-        <span aria-live='polite'>
-          {warning ||
-            (days
-              ? duration(days)
-              : start
-                ? formatDate(start) + ' 출발 · 돌아오는 날 선택'
-                : '출발일을 선택해 주세요.')}
-        </span>
-        <button
-          type='button'
-          className='underline'
-          onClick={() => {
-            setRange({ start: '', end: '' });
-            setWarning('');
-          }}>
-          초기화
-        </button>
-      </div>
-      <button
-        type='button'
-        className='plan-primary'
-        disabled={!start}
-        onClick={() => select({ start, end: end || start })}>
-        {days
-          ? formatDate(start) + ' – ' + formatDate(end) + ' 선택'
-          : start
-            ? '당일치기로 선택'
-            : '날짜 선택'}
-      </button>
     </Sheet>
   );
 }
@@ -397,7 +280,12 @@ export function TripFields({
         />
       )}
       {dialog === 'dates' && (
-        <Calendar dates={{ start, end }} onClose={close} select={change} />
+        <DateRangePicker
+          mode='trip'
+          dates={{ start, end }}
+          onClose={close}
+          select={change}
+        />
       )}
       {dialog === 'budget' && (
         <Budget

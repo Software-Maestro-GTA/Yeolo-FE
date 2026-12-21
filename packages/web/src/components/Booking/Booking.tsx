@@ -6,14 +6,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import {
-  bookingToday,
-  type BookingContext,
-  type BookingKind,
-} from '@yeolo/common';
+import type { BookingContext, BookingKind } from '@yeolo/common';
 import { Header } from '@/components/Header';
 import { Account, useSession } from '@/components/Planner/Account';
 import { Icon } from '@/components/Planner/controls';
+import { DateRangePicker } from '@/components/Planner/DateRangePicker';
+import { formatDate } from '@/components/Planner/trip';
 import { trackEvent } from '@/lib/analytics';
 import { PlaceField } from './PlaceField';
 import { TicketCoupons } from './TicketCoupons';
@@ -100,33 +98,40 @@ function DatesAndGuests({
   draft: Draft;
   update: (patch: Partial<Draft>) => void;
 }) {
-  const flight = draft.kind === 'flight';
-  const today = bookingToday();
+  const [open, setOpen] = useState(false);
+  const hotel = draft.kind === 'hotel';
+  const { start } = draft;
+  // 당일 왕복에서 호텔 탭으로 옮기면 체크아웃만 새로 선택합니다.
+  const end = hotel && draft.end === start ? '' : draft.end;
+  const endLabel = hotel ? '체크아웃' : '귀국일';
   return (
     <>
-      <label className='reserve-field'>
-        <span>{flight ? '출발일' : '체크인'}</span>
-        <input
-          type='date'
-          min={today}
-          value={draft.start}
-          onChange={(e) =>
-            update({
-              start: e.target.value,
-              end: draft.end < e.target.value ? '' : draft.end,
-            })
-          }
+      <button
+        type='button'
+        className='reserve-field reserve-dates'
+        aria-haspopup='dialog'
+        onClick={() => setOpen(true)}>
+        <span>
+          {hotel ? '체크인' : '출발일'} – {endLabel}
+          <Icon name='down' size={16} />
+        </span>
+        <strong>
+          {start
+            ? formatDate(start) + ' – ' + (end ? formatDate(end) : endLabel)
+            : '날짜 선택'}
+        </strong>
+      </button>
+      {open && (
+        <DateRangePicker
+          mode={hotel ? 'hotel' : 'flight'}
+          dates={{ start, end }}
+          onClose={() => setOpen(false)}
+          select={(dates) => {
+            update(dates);
+            setOpen(false);
+          }}
         />
-      </label>
-      <label className='reserve-field'>
-        <span>{flight ? '귀국일' : '체크아웃'}</span>
-        <input
-          type='date'
-          min={draft.start || today}
-          value={draft.end}
-          onChange={(e) => update({ end: e.target.value })}
-        />
-      </label>
+      )}
       <div
         className='reserve-field reserve-adults'
         role='group'
@@ -327,7 +332,6 @@ export function Booking({
                     {tabs[key].title}
                   </button>
                 ))}
-                <span className='reserve-partner'>마이리얼트립 제휴</span>
               </div>
               <form
                 noValidate
@@ -366,7 +370,7 @@ export function Booking({
                 </div>
                 <div className={'reserve-fields reserve-' + kind}>
                   {flight && (
-                    <>
+                    <div className='reserve-route'>
                       <PlaceField
                         area='departure'
                         label='출발 공항'
@@ -383,7 +387,7 @@ export function Booking({
                         select={(arrival) => update({ arrival })}
                         {...locationProps}
                       />
-                    </>
+                    </div>
                   )}
                   {hotel && (
                     <PlaceField
@@ -397,18 +401,34 @@ export function Booking({
                     />
                   )}
                   {kind === 'ticket' ? (
-                    <label className='reserve-field'>
-                      <span>도시 또는 상품명</span>
-                      <input
-                        type='search'
-                        value={draft.keyword}
-                        maxLength={100}
-                        placeholder='파리, 미술관, 야경 투어'
-                        onChange={(event) =>
-                          update({ keyword: event.target.value })
-                        }
-                      />
-                    </label>
+                    <>
+                      <label className='reserve-field'>
+                        <span>도시 또는 상품명</span>
+                        <input
+                          type='search'
+                          value={draft.keyword}
+                          maxLength={100}
+                          placeholder='어떤 여행을 즐기고 싶으세요?'
+                          onChange={(event) =>
+                            update({ keyword: event.target.value })
+                          }
+                        />
+                      </label>
+                      <div
+                        className='reserve-examples'
+                        role='group'
+                        aria-label='검색어 예시'>
+                        <span>예시</span>
+                        {['파리', '미술관', '야경 투어'].map((keyword) => (
+                          <button
+                            type='button'
+                            key={keyword}
+                            onClick={() => update({ keyword })}>
+                            {keyword}
+                          </button>
+                        ))}
+                      </div>
+                    </>
                   ) : (
                     <DatesAndGuests draft={draft} update={update} />
                   )}
@@ -442,14 +462,11 @@ export function Booking({
                   </div>
                 )}
               </form>
+              <span className='reserve-partner'>마이리얼트립 제휴 광고</span>
             </div>
-            <div className='reserve-note'>
-              {!signedIn && auth.session && (
-                <span>로그인 후 검색할 수 있어요. </span>
-              )}
-              예약과 결제는 마이리얼트립에서 진행되며, 여로는 제휴 수수료를 받을
-              수 있어요.
-            </div>
+            {!signedIn && auth.session && (
+              <p className='reserve-note'>로그인 후 검색할 수 있어요.</p>
+            )}
             {auth.message && !dialog && (
               <p role='status' className='text-center'>
                 {auth.message}

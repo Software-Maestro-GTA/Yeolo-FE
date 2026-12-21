@@ -144,6 +144,90 @@ it('코스의 공항과 기간, 선택한 인원으로 왕복 항공권을 연�
   );
 });
 
+it('항공권과 호텔은 기간을 공유하고 달력에서 취소한 변경은 적용하지 않는다', async () => {
+  const ui = render(<Booking kind='flight' context={context} />);
+  await ui.findByText('내 계정');
+  const click = (name: string | RegExp) =>
+    fireEvent.click(ui.getByRole('button', { name }));
+  click(/출발일 – 귀국일 99\.03\.01 – 99\.03\.04/);
+  click('2099-03-10');
+  click('닫기');
+  click(/출발일 – 귀국일 99\.03\.01 – 99\.03\.04/);
+  click('2099-03-02');
+  click('다음 달');
+  click('2099-04-02');
+  click('99.03.02 – 99.04.02 선택');
+  click('투어·티켓');
+  expect(ui.queryByRole('button', { name: /출발일|체크인/ })).toBeNull();
+  click('호텔');
+  click(/체크인 – 체크아웃 99\.03\.02 – 99\.04\.02/);
+  expect(
+    ui.getByRole('button', { name: '2099-03-02' }).getAttribute('aria-pressed'),
+  ).toBe('true');
+});
+
+it('제휴 표시는 남기고 검색창 아래에 수수료 안내 문장을 노출하지 않는다', async () => {
+  const ui = render(<Booking kind='ticket' context={{}} />);
+  await ui.findByText('내 계정');
+  expect(ui.getByText(/마이리얼트립 제휴/)).toBeTruthy();
+  expect(ui.queryByText(/예약과 결제는|제휴 수수료/)).toBeNull();
+});
+
+it('당일 왕복은 가능하지만 호텔에서는 체크인 다음 날부터 체크아웃을 확정한다', async () => {
+  const link = jest.fn();
+  const search = jest.fn();
+  server.use(
+    http.post(api + 'flights/link', async ({ request }) => {
+      link(await request.json());
+      return ok({ url: 'https://myrealt.rip/flight' });
+    }),
+    http.get(api + 'hotels', ({ request }) => {
+      search(Object.fromEntries(new URL(request.url).searchParams));
+      return ok({ items: [], hasMore: false, totalCount: 0, page: 1 });
+    }),
+  );
+  const ui = render(
+    <Booking kind='flight' context={context} openPartner={jest.fn()} />,
+  );
+  await ui.findByText('내 계정');
+  const click = (name: string | RegExp) =>
+    fireEvent.click(ui.getByRole('button', { name }));
+  click(/출발일 – 귀국일/);
+  click('2099-03-12');
+  click('당일 왕복으로 선택');
+  click('항공권 검색');
+  await waitFor(() =>
+    expect(link).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depDate: '2099-03-12',
+        arrDate: '2099-03-12',
+      }),
+    ),
+  );
+  click('호텔');
+  const events = jest.mocked(trackEvent).mock.calls.length;
+  click('호텔 검색');
+  expect(ui.getByRole('alert').textContent).toContain('체크인');
+  expect(search).not.toHaveBeenCalled();
+  expect(trackEvent).toHaveBeenCalledTimes(events);
+  click(/체크인 – 체크아웃/);
+  click('2099-03-12');
+  expect(
+    ui.getByRole('button', { name: '체크아웃 선택' }).hasAttribute('disabled'),
+  ).toBe(true);
+  click('2099-03-13');
+  click('99.03.12 – 99.03.13 선택');
+  click('호텔 검색');
+  await ui.findByText(/검색 결과가 없어요/);
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(search).toHaveBeenCalledWith(
+    expect.objectContaining({
+      checkIn: '2099-03-12',
+      checkOut: '2099-03-13',
+    }),
+  );
+});
+
 it('국내 숙박 지역과 체크인·체크아웃으로 조회하고 비어 있는 결과를 안내한다', async () => {
   const search = jest.fn();
   server.use(
@@ -163,11 +247,6 @@ it('국내 숙박 지역과 체크인·체크아웃으로 조회하고 비어 �
     adultCount: '1',
     page: '1',
   });
-  fireEvent.change(ui.getByLabelText('체크아웃'), {
-    target: { value: context.startDate },
-  });
-  fireEvent.click(ui.getByRole('button', { name: '호텔 검색' }));
-  expect(ui.getByRole('alert').textContent).toContain('체크인');
   expect(search).toHaveBeenCalledTimes(1);
   expect(trackEvent).toHaveBeenCalledTimes(3);
   expect(trackEvent).toHaveBeenLastCalledWith('booking_search_result', {

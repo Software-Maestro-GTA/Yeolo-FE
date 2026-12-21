@@ -66,11 +66,16 @@
 }
 .reserve-card {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   padding: 0 32px 32px;
   border: 1px solid var(--card-border);
   background: var(--white);
   box-shadow: var(--shadow-card);
   border-radius: var(--radius-card);
+}
+.reserve-card form {
+  grid-column: 1 / -1;
 }
 .reserve-tabs {
   display: flex;
@@ -103,7 +108,10 @@
   border-radius: 3px;
 }
 .reserve-partner {
-  margin-left: auto;
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--card-border);
   color: var(--muted);
   font-size: 14px;
 }
@@ -112,23 +120,20 @@
   align-items: center;
   justify-content: space-between;
   margin: 18px 0 12px;
-  min-height: 36px;
+  min-height: 40px;
   gap: 6px;
 }
 .reserve-type > span,
 .reserve-type > div button {
   display: inline-flex;
   align-items: center;
-  min-height: 34px;
+  min-height: 40px;
   background: var(--bg-soft);
   font-size: 14px;
   font-weight: 600;
   padding: 5px 16px;
   border-radius: 24px;
   color: var(--muted);
-}
-.reserve-type > div button {
-  min-height: 40px;
 }
 .reserve-type > div button[aria-pressed='true'],
 .reserve-type > span {
@@ -139,10 +144,24 @@
   display: flex;
   gap: 6px;
 }
-.reserve-fields {
+/* 위치·기간·인원·검색 열을 공유하고 두 공항만 위치 열 안에서 나눕니다. */
+.reserve-fields,
+.reserve-route {
   display: grid;
   gap: 10px;
+  min-width: 0;
+}
+.reserve-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(212px, 23%) 138px 170px;
+}
+.reserve-route {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.reserve-ticket > .reserve-field {
+  grid-column: 1 / -2;
+}
+.reserve-examples {
+  display: none;
 }
 .reserve-field {
   border: 1px solid #dbe3ed;
@@ -159,6 +178,7 @@
 }
 .reserve-field > span {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--muted);
 }
@@ -168,7 +188,8 @@
 .reserve-field:focus-within {
   box-shadow: 0 0 0 2px var(--mint-light);
 }
-.reserve-field input {
+.reserve-field input,
+.reserve-dates strong {
   width: 100%;
   min-width: 0;
   min-height: 28px;
@@ -184,17 +205,20 @@
   color: #778598;
   font-weight: 500;
 }
-.reserve-field input[type='date'] {
+.reserve-dates {
   cursor: pointer;
-  font-variant-numeric: tabular-nums;
-}
-.reserve-field input::-webkit-calendar-picker-indicator {
-  padding: 0;
-  margin: 0;
-  cursor: pointer;
-}
-.reserve-field input::-webkit-date-and-time-value {
   text-align: left;
+}
+.reserve-dates > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.reserve-dates strong {
+  display: flex;
+  align-items: center;
+  font-weight: inherit;
+  font-variant-numeric: tabular-nums;
 }
 .reserve-place {
   min-width: 0;
@@ -408,29 +432,7 @@
 .reserve-more:hover {
   background: var(--bg-soft);
 }
-@media (min-width: 1100px) {
-  .reserve-flight {
-    grid-template-columns:
-      repeat(2, minmax(0, 1fr)) repeat(2, 172px)
-      138px 156px;
-  }
-  .reserve-hotel {
-    grid-template-columns: minmax(0, 1fr) repeat(2, 186px) 144px 170px;
-  }
-}
-@media (min-width: 700px) {
-  .reserve-ticket {
-    grid-template-columns: minmax(0, 1fr) 210px;
-  }
-}
 @media (max-width: 1099px) {
-  .reserve-hotel .reserve-place,
-  .reserve-hotel .reserve-submit {
-    grid-column: 1/-1;
-  }
-  .reserve-hotel {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .reserve-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -446,6 +448,37 @@
   }
   .reserve-hero {
     min-height: 196px;
+  }
+}
+@media (max-width: 959px) {
+  .reserve-fields {
+    grid-template-columns: minmax(0, 1fr) clamp(102px, 32vw, 168px);
+    grid-template-rows: repeat(2, 1fr) auto;
+  }
+  .reserve-route,
+  .reserve-hotel .reserve-place,
+  .reserve-ticket > .reserve-field,
+  .reserve-examples,
+  .reserve-submit {
+    grid-column: 1 / -1;
+  }
+  .reserve-examples {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .reserve-examples button {
+    border-radius: 24px;
+    background: var(--bg-soft);
+    color: var(--blue-ink);
+    font-weight: 600;
+    min-height: 40px;
+    padding-inline: clamp(10px, 3vw, 16px);
+  }
+  .reserve-examples button:hover {
+    background: var(--mint-light);
   }
 }
 @media (max-width: 820px) {
@@ -474,31 +507,18 @@
     font-size: 17px;
     min-height: 66px;
   }
-  .reserve-partner {
-    display: none;
-  }
   .reserve-hero {
     min-height: 175px;
   }
-  .reserve-hero p {
+  .reserve-hero > div:first-child {
     max-width: 56%;
+  }
+  .reserve-hero p {
+    min-height: 3em;
     font-size: 16px;
   }
 }
 @media (max-width: 699px) {
-  .reserve-ticket,
-  .reserve-hotel {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .reserve-ticket > * {
-    grid-column: 1/-1;
-  }
-  .reserve-hotel .reserve-submit {
-    grid-column: 2;
-  }
-  .reserve-hotel .reserve-adults {
-    grid-column: 1;
-  }
   .reserve-fields .reserve-place:nth-child(2) .reserve-options {
     left: auto;
     right: 0;
@@ -511,7 +531,7 @@
     padding: 12px 10px;
     border-radius: 13px;
   }
-  .reserve-field input[type='date'] {
+  .reserve-dates strong {
     font-size: 14px;
   }
   .reserve-field input {
@@ -529,6 +549,14 @@
   .reserve-tabs img {
     width: 30px;
   }
+  .reserve-partner {
+    display: block;
+    border-bottom: 0;
+    margin-top: 12px;
+    text-align: center;
+    font-size: 13px;
+    line-height: 1.5;
+  }
   .reserve-note {
     font-size: 13px;
     padding-inline: 8px;
@@ -542,6 +570,7 @@
   }
   .reserve-hero p {
     font-size: 15px;
+    min-height: 3.1em;
     line-height: 1.55;
     margin-top: 8px;
   }
@@ -552,6 +581,7 @@
     border-radius: 13px;
   }
   .reserve-card {
+    display: block;
     padding: 0 14px 16px;
     border-radius: 20px;
   }
@@ -595,7 +625,8 @@
   }
 }
 @media (max-width: 389px) {
-  .reserve-fields {
+  .reserve-fields,
+  .reserve-route {
     gap: 7px;
   }
   .reserve-card {
@@ -614,7 +645,7 @@
     font-size: 15px;
     padding-inline: 5px;
   }
-  .reserve-field input[type='date'] {
+  .reserve-dates strong {
     font-size: 13px;
     letter-spacing: -0.045em;
   }
