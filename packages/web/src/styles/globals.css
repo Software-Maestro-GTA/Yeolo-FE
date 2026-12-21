@@ -162,12 +162,16 @@ button {
 }
 .header-account {
   background: var(--navy);
+  min-width: 106px;
   color: var(--white);
   border-radius: 24px;
   padding-inline: 19px;
 }
-.header-account:hover {
+button.header-account:hover {
   background: var(--blue-ink);
+}
+.header-account-pending {
+  background: #e5ecf3;
 }
 .site-header nav a[aria-current] {
   color: var(--accent);
@@ -190,6 +194,7 @@ button {
     min-height: 66px;
   }
   .header-account {
+    min-width: 98px;
     min-height: 38px;
     padding-inline: 15px;
   }

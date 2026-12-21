@@ -3,18 +3,26 @@
  * @description 계정 창에서 로그아웃, 회원 탈퇴, 만료 후 재로그인과 개인정보 정리를 검증합니다.
  * @jest-environment node
  */
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react';
 import { StrictMode } from 'react';
 import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { ApiError } from '@yeolo/common';
 import { trackEvent } from '@/lib/analytics';
 import {
   getAnalyticsConsent,
   isAnalyticsConfigured,
 } from '@/lib/analyticsConsent';
 import { Planner } from '../Planner';
-import { Account, useSession } from '../Account';
+import { Account, SessionProvider, useSession } from '../Account';
+import { useSessionPreview } from '../SessionProvider';
 
 jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
 jest.mock('@/lib/analyticsConsent', () => ({
@@ -99,6 +107,270 @@ afterAll(() => {
   dom.window.close();
 });
 
+function renderSession(onExpired: () => void = jest.fn()) {
+  return renderHook(() => useSession(onExpired), { wrapper: SessionProvider });
+}
+
+function broadcastLogout() {
+  fireEvent(
+    window,
+    new dom.window.StorageEvent('storage', {
+      key: 'yeolo.session.logout',
+      newValue: String(Date.now()),
+    }),
+  );
+}
+
+function SessionLabel({ onExpired }: { onExpired: () => void }) {
+  const { session } = useSession(onExpired);
+  return (
+    <span>{session ? (session.user?.userId ?? '비회원') : '확인 중'}</span>
+  );
+}
+
+function SessionPreview() {
+  const signedIn = useSessionPreview();
+  return (
+    <span>
+      {signedIn === undefined ? '대기' : signedIn ? '내 계정' : '로그인'}
+    </span>
+  );
+}
+
+it('로딩 화면은 조회를 시작하지 않고 이미 확인된 세션만 반영한다', async () => {
+  const ui = render(<SessionPreview />);
+  expect(ui.getByText('대기')).toBeTruthy();
+  ui.rerender(
+    <SessionProvider>
+      <SessionPreview />
+    </SessionProvider>,
+  );
+  await act(async () => {});
+  expect(calls).not.toHaveBeenCalled();
+  ui.rerender(
+    <SessionProvider>
+      <SessionPreview />
+      <SessionLabel onExpired={jest.fn()} />
+    </SessionProvider>,
+  );
+  expect(await ui.findByText('내 계정')).toBeTruthy();
+  ui.rerender(
+    <SessionProvider>
+      <SessionPreview />
+    </SessionProvider>,
+  );
+  expect(ui.getByText('내 계정')).toBeTruthy();
+  broadcastLogout();
+  expect(ui.getByText('로그인')).toBeTruthy();
+  expect(calls).toHaveBeenCalledTimes(1);
+});
+
+it('세션 조회는 첫 소비 시 한 번만 실행하고 화면 전환 시 계정을 즉시 유지한다', async () => {
+  const previous = jest.fn();
+  const current = jest.fn();
+  const ui = render(
+    <StrictMode>
+      <SessionProvider>{null}</SessionProvider>
+    </StrictMode>,
+  );
+  expect(calls).not.toHaveBeenCalled();
+  ui.rerender(
+    <StrictMode>
+      <SessionProvider>
+        <SessionLabel key='home' onExpired={previous} />
+        <SessionLabel key='account' onExpired={previous} />
+      </SessionProvider>
+    </StrictMode>,
+  );
+  expect(ui.getAllByText('확인 중')).toHaveLength(2);
+  expect(await ui.findAllByText('owner')).toHaveLength(2);
+  ui.rerender(
+    <StrictMode>
+      <SessionProvider>
+        <SessionLabel key='taste' onExpired={current} />
+      </SessionProvider>
+    </StrictMode>,
+  );
+  expect(ui.getByText('owner')).toBeTruthy();
+  expect(calls).toHaveBeenCalledTimes(1);
+  broadcastLogout();
+  expect(ui.getByText('비회원')).toBeTruthy();
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(previous).not.toHaveBeenCalled();
+});
+
+it('마지막 세션 확인 후 5분이 지나면 다음 화면에서 계정을 유지하며 재검증한다', async () => {
+  const expire = jest.fn();
+  const page = (key: string) => (
+    <SessionProvider>
+      <SessionLabel key={key} onExpired={expire} />
+    </SessionProvider>
+  );
+  const ui = render(page('home'));
+  await ui.findByText('owner');
+  const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+  try {
+    server.use(
+      http.get(session, () =>
+        HttpResponse.json(
+          { user: null, providers: ['google'] },
+          { status: 401 },
+        ),
+      ),
+    );
+    ui.rerender(page('taste'));
+    expect(ui.getByText('owner')).toBeTruthy();
+    await ui.findByText('비회원');
+    expect(expire).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('이전 화면의 구독이 끝나도 남아 있는 개인 조회가 401이면 현재 화면을 정리한다', async () => {
+  const expire = jest.fn();
+  const { result } = renderSession(expire);
+  await waitFor(() =>
+    expect(result.current.session?.user?.userId).toBe('owner'),
+  );
+  const client = result.current.queryClient;
+  client.setQueryData(['courses', 'owner', 'list'], [title]);
+  await act(() =>
+    client.prefetchQuery({
+      queryKey: ['taste', 'owner'],
+      queryFn: async () => {
+        throw new ApiError(401, '로그인 만료');
+      },
+    }),
+  );
+  expect(expire).toHaveBeenCalledTimes(1);
+  expect(result.current.session?.user).toBeNull();
+  expect(client.getQueryCache().getAll()).toHaveLength(0);
+});
+
+it.each(['logout', 'expired', 'other-tab'])(
+  '%s 시 현재 탭의 개인 쿼리만 중단하고 캐시를 비운다',
+  async (reason) => {
+    const first = renderSession();
+    const second = renderSession();
+    await waitFor(() =>
+      expect(first.result.current.session?.user?.userId).toBe('owner'),
+    );
+    await waitFor(() =>
+      expect(second.result.current.session?.user?.userId).toBe('owner'),
+    );
+    const { queryClient, signOut, expire } = first.result.current;
+    queryClient.setQueryData(['courses'], title);
+    second.result.current.queryClient.setQueryData(['courses'], '다른 코스');
+    const aborted = jest.fn();
+    const pending = queryClient
+      .fetchQuery({
+        queryKey: ['taste'],
+        queryFn: ({ signal }) =>
+          new Promise<void>(() => signal.addEventListener('abort', aborted)),
+      })
+      .catch(() => undefined);
+    if (reason === 'other-tab') {
+      broadcastLogout();
+    } else {
+      await act(async () => {
+        if (reason === 'expired') expire();
+        else await signOut(false);
+      });
+    }
+    expect(aborted).toHaveBeenCalledTimes(1);
+    await pending;
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(first.result.current.session?.user).toBeNull();
+    if (reason !== 'other-tab')
+      expect(second.result.current.queryClient.getQueryData(['courses'])).toBe(
+        '다른 코스',
+      );
+  },
+);
+
+it('세션 확인에 실패하면 익명으로 간주하지 않고 재시도를 한 번만 처리한다', async () => {
+  server.use(
+    http.get(session, () => new HttpResponse(null, { status: 503 }), {
+      once: true,
+    }),
+  );
+  const { result } = renderSession();
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.session).toBeNull();
+  act(() => {
+    result.current.reload();
+    result.current.reload();
+  });
+  expect(result.current.failed).toBe(false);
+  await waitFor(() =>
+    expect(result.current.session?.user?.userId).toBe('owner'),
+  );
+  expect(calls).toHaveBeenCalledTimes(1);
+});
+
+it('다른 탭에서 로그아웃하면 진행 중인 복귀 검증도 취소한다', async () => {
+  const ended = jest.fn();
+  const { result } = renderSession(ended);
+  await waitFor(() =>
+    expect(result.current.session?.user?.userId).toBe('owner'),
+  );
+  const started = jest.fn();
+  const aborted = jest.fn();
+  server.use(
+    http.get(session, async ({ request }) => {
+      started();
+      await new Promise<void>((resolve) =>
+        request.signal.addEventListener('abort', () => {
+          aborted();
+          resolve();
+        }),
+      );
+      return new HttpResponse(null, { status: 503 });
+    }),
+  );
+  act(() => result.current.reload());
+  await waitFor(() => expect(started).toHaveBeenCalledTimes(1));
+  broadcastLogout();
+  await waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+  expect(result.current.session?.user).toBeNull();
+  expect(ended).toHaveBeenCalledTimes(1);
+});
+
+it('다른 탭의 계정으로 바뀌면 이전 캐시와 지연된 만료 처리가 새 계정을 건드리지 않는다', async () => {
+  const { result } = renderSession();
+  await waitFor(() =>
+    expect(result.current.session?.user?.userId).toBe('owner'),
+  );
+  const { queryClient, expire } = result.current;
+  queryClient.setQueryData(['courses'], title);
+  server.use(
+    http.delete(
+      origin + '/api/users/me',
+      () => new HttpResponse(null, { status: 409 }),
+    ),
+    http.get(session, () =>
+      HttpResponse.json({
+        user: { userId: 'new-owner', displayName: '가을' },
+        doOnboarding: false,
+        providers: ['google'],
+      }),
+    ),
+  );
+  await act(async () => {
+    await result.current.withdraw();
+  });
+  await waitFor(() =>
+    expect(result.current.session?.user?.userId).toBe('new-owner'),
+  );
+  expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  queryClient.setQueryData(['courses'], '새 계정의 코스');
+  act(expire);
+  expect(result.current.session?.user?.userId).toBe('new-owner');
+  expect(queryClient.getQueryData(['courses'])).toBe('새 계정의 코스');
+  expect(window.localStorage.getItem('yeolo.session.logout')).toBeNull();
+});
+
 async function beginLogin(method: 'google' | 'apple') {
   server.use(
     http.get(
@@ -113,7 +385,7 @@ async function beginLogin(method: 'google' | 'apple') {
     ),
   );
   const ui = render(<Planner />);
-  fireEvent.click(ui.getByRole('button', { name: '로그인' }));
+  fireEvent.click(await ui.findByRole('button', { name: '로그인' }));
   const link = await ui.findByRole('link', { name: /시작하기/ });
   window.addEventListener('click', (event) => event.preventDefault(), {
     once: true,
@@ -182,6 +454,25 @@ it('실패 리디렉션은 기존 로그인 쿠키가 남아 있어도 실패만
   ]);
 });
 
+it('OAuth 복귀 직후 검증이 실패하면 이후 세션 재시도를 로그인 전환으로 집계하지 않는다', async () => {
+  await beginLogin('google');
+  history.replaceState(null, '', '/?login=success');
+  server.use(
+    http.get(session, () => new HttpResponse(null, { status: 503 }), {
+      once: true,
+    }),
+  );
+  const { result } = renderSession();
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  act(() => result.current.reload());
+  await waitFor(() =>
+    expect(result.current.session?.user?.userId).toBe('owner'),
+  );
+  expect(jest.mocked(trackEvent).mock.calls).toEqual([
+    ['auth_start', { method: 'google', source: 'login' }],
+  ]);
+});
+
 it('성공 리디렉션 뒤 회원 세션이 없으면 실패로 기록한다', async () => {
   await beginLogin('google');
   server.use(
@@ -191,7 +482,7 @@ it('성공 리디렉션 뒤 회원 세션이 없으면 실패로 기록한다', 
   );
   history.replaceState(null, '', '/?login=success');
   const ui = render(<Planner />);
-  fireEvent.click(ui.getByRole('button', { name: '로그인' }));
+  fireEvent.click(await ui.findByRole('button', { name: '로그인' }));
   await ui.findByRole('link', { name: '구글로 시작하기' });
   expect(jest.mocked(trackEvent).mock.calls).toEqual([
     ['auth_start', { method: 'google', source: 'login' }],
@@ -371,13 +662,7 @@ it.each(['401', '다른 탭'])(
       ui.click('전체 기기 로그아웃');
     } else {
       ui.click('닫기');
-      fireEvent(
-        window,
-        new dom.window.StorageEvent('storage', {
-          key: 'yeolo.session.logout',
-          newValue: String(Date.now()),
-        }),
-      );
+      broadcastLogout();
     }
     expect((await ui.findByRole('alert')).textContent).toContain('다시 로그인');
     expect(ui.getByRole('link', { name: '구글로 시작하기' })).toHaveAttribute(

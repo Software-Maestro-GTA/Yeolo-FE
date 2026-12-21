@@ -8,6 +8,22 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { Header } from '@/components/Header';
 
 describe('Header Component', () => {
+  it('계정 확인 중, 실패, 비회원과 회원 상태를 각각 구분한다', () => {
+    const onAccount = jest.fn();
+    const ui = render(<Header onAccount={onAccount} />);
+    expect(
+      screen.getByRole('status', { name: '로그인 확인 중' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: '로그인' })).toBeNull();
+    ui.rerender(<Header onAccount={onAccount} sessionFailed />);
+    fireEvent.click(screen.getByRole('button', { name: '계정 확인' }));
+    expect(onAccount).toHaveBeenCalledTimes(1);
+    ui.rerender(<Header onAccount={onAccount} signedIn={false} />);
+    expect(screen.getByRole('button', { name: '로그인' })).toBeVisible();
+    ui.rerender(<Header onAccount={onAccount} signedIn />);
+    expect(screen.getByRole('button', { name: '내 계정' })).toBeVisible();
+  });
+
   it('renders brand logo and title correctly', () => {
     render(<Header />);
     expect(screen.getByRole('link', { name: '여로 홈페이지' })).toHaveAttribute(

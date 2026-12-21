@@ -8,6 +8,7 @@ import localFont from 'next/font/local';
 import { DEFAULT_SHARE_IMAGE } from '@/lib/share-image';
 import { AnalyticsTracker } from '@/components/Analytics/AnalyticsTracker';
 import { AnalyticsConsent } from '@/components/Analytics/AnalyticsConsent';
+import { SessionProvider } from '@/components/Planner/SessionProvider';
 import '@/styles/globals.css';
 
 const pretendard = localFont({
@@ -83,7 +84,7 @@ export default function RootLayout({
         <a className='skip-link' href='#main-content'>
           본문으로 바로가기
         </a>
-        {children}
+        <SessionProvider>{children}</SessionProvider>
         <AnalyticsTracker />
         <AnalyticsConsent />
       </body>

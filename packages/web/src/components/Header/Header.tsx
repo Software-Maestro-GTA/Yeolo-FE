@@ -7,14 +7,31 @@ import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { MenuIcon, CloseIcon } from '@/components/Icons';
+import { useSessionPreview } from '@/components/Planner/SessionProvider';
 
 export interface HeaderProps {
   className?: string;
   active?: 'home' | 'library' | 'taste' | 'about' | 'booking';
   onAccount?: () => void;
   signedIn?: boolean;
+  sessionFailed?: boolean;
+  accountPending?: boolean;
   onHome?: () => void;
   onLibrary?: () => void;
+}
+
+// 라우트 준비 중에도 이전 화면에서 이미 확인한 계정 표시를 유지합니다.
+function AccountPreview() {
+  const signedIn = useSessionPreview();
+  return signedIn === undefined ? (
+    <span
+      role='status'
+      aria-label='로그인 확인 중'
+      className='header-account header-account-pending motion-safe:animate-pulse'
+    />
+  ) : (
+    <span className='header-account'>{signedIn ? '내 계정' : '로그인'}</span>
+  );
 }
 
 /** 코스, 앱 소개와 계정 메뉴를 데스크톱과 모바일에서 함께 사용합니다. */
@@ -23,6 +40,8 @@ export function Header({
   active,
   onAccount,
   signedIn,
+  sessionFailed,
+  accountPending,
   onHome,
   onLibrary,
 }: HeaderProps) {
@@ -63,7 +82,8 @@ export function Header({
     <Link
       key={href}
       href={href}
-      prefetch={prefetch}
+      // 검색 조건을 포함하지 않는 공용 예약 진입점만 전체 경로를 미리 읽습니다.
+      prefetch={active && href === '/booking' && !current ? true : prefetch}
       aria-current={current ? 'page' : undefined}
       onNavigate={(event) => {
         setIsMobileMenuOpen(false);
@@ -120,30 +140,35 @@ export function Header({
             </svg>
             앱 다운로드
           </Link>
-          {onAccount && (
-            <button
-              type='button'
-              className='header-account'
-              onClick={() => {
-                setIsMobileMenuOpen(false);
-                onAccount();
-              }}>
-              <svg
-                viewBox='0 0 24 24'
-                width='18'
-                height='18'
-                fill='none'
-                stroke='currentColor'
-                strokeWidth='1.8'
-                aria-hidden='true'>
-                <circle cx='12' cy='7.5' r='4' />
-                <path
-                  strokeLinecap='round'
-                  d='M4.5 21v-2a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v2'
-                />
-              </svg>
-              {signedIn ? '내 계정' : '로그인'}
-            </button>
+          {accountPending ||
+          (onAccount && signedIn === undefined && !sessionFailed) ? (
+            <AccountPreview />
+          ) : (
+            onAccount && (
+              <button
+                type='button'
+                className='header-account'
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  onAccount();
+                }}>
+                <svg
+                  viewBox='0 0 24 24'
+                  width='18'
+                  height='18'
+                  fill='none'
+                  stroke='currentColor'
+                  strokeWidth='1.8'
+                  aria-hidden='true'>
+                  <circle cx='12' cy='7.5' r='4' />
+                  <path
+                    strokeLinecap='round'
+                    d='M4.5 21v-2a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v2'
+                  />
+                </svg>
+                {sessionFailed ? '계정 확인' : signedIn ? '내 계정' : '로그인'}
+              </button>
+            )
           )}
           <button
             ref={toggleRef}
