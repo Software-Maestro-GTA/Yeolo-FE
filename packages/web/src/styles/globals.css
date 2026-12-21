@@ -338,7 +338,7 @@ button {
     gap: 18px;
   }
 }
-@media (max-width: 800px) {
+@media (max-width: 900px) {
   .desktop-nav {
     display: none;
   }
@@ -356,6 +356,8 @@ button {
     padding: 13px 4px;
     font-size: 15px;
   }
+}
+@media (max-width: 800px) {
   .footer-links {
     gap: 36px;
   }

@@ -7,6 +7,7 @@ const titles = {
   '/course': '코스 상세',
   '/example': '추천 코스',
   '/my-courses': '내 코스',
+  '/taste': '내 취향',
   '/booking': '여행 예약',
   '/about': '여로 소개',
   '/download': '앱 다운로드',

@@ -61,6 +61,17 @@ it('동의 전 또는 설정 누락 시 Firebase를 시작하지 않고 탐색�
   expect(mockLog).not.toHaveBeenCalled();
 });
 
+it('내 취향을 고정된 화면 이름으로만 집계한다', async () => {
+  history.replaceState(null, '', '/taste?login=success&city=private');
+  choices.saveAnalyticsConsent('granted');
+  analytics.syncAnalyticsPage();
+  await waitFor(() => expect(mockLog).toHaveBeenCalledTimes(1));
+  expect(mockLog.mock.calls[0][2]).toMatchObject({
+    page_location: location.origin + '/taste',
+    page_title: '내 취향',
+  });
+});
+
 it('유입 출처와 캠페인은 유지하고 공유 토큰, 쿼리, 제목, 검색 조건은 제거한다', async () => {
   jest
     .spyOn(document, 'referrer', 'get')

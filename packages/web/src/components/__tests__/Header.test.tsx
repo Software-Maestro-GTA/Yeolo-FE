@@ -28,6 +28,18 @@ describe('Header Component', () => {
     expect(screen.getByText('여로 소개')).toHaveAttribute('href', '/about');
   });
 
+  it('기본 메뉴와 모바일 메뉴 모두에서 내 취향으로 이동할 수 있다', () => {
+    render(<Header />);
+    fireEvent.click(screen.getByRole('button', { name: '메뉴 열기/닫기' }));
+    for (const name of ['주요 메뉴', '모바일 메뉴']) {
+      const nav = within(screen.getByRole('navigation', { name }));
+      expect(nav.getByRole('link', { name: '내 취향' })).toHaveAttribute(
+        'href',
+        '/taste',
+      );
+    }
+  });
+
   it('provides one device-aware download link without opening the menu', () => {
     render(<Header />);
     const header = within(screen.getByRole('banner'));
