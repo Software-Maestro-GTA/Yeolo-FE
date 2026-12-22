@@ -18,7 +18,8 @@ export function DestinationsSection() {
       <div className='about-photos'>
         {examples.map((item) => (
           <Link
-            href={'/#example/' + item.courseId}
+            href={item.path}
+            prefetch={false}
             key={item.courseId}
             aria-label={
               item.destinationCity +

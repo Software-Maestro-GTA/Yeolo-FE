@@ -4,13 +4,15 @@
  */
 'use client';
 import Image from 'next/image';
+import { ExampleCard } from './ExampleCard';
 import { useEffect, useRef, useState } from 'react';
 import type { CourseSummary } from '@yeolo/common';
 import { examples } from './examples';
 import { formatDate, duration } from './trip';
 import { Icon } from './controls';
 
-export function Suggestions({ select }: { select: (id: string) => void }) {
+/** @param onOpen 추천 코스로 넘어갈 때 작성하던 여행 조건을 현재 탭에 보관합니다. */
+export function Suggestions({ onOpen }: { onOpen: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ first: true, last: false });
   function scroll(direction: number) {
@@ -56,30 +58,7 @@ export function Suggestions({ select }: { select: (id: string) => void }) {
           })
         }>
         {examples.map((item) => (
-          <button
-            type='button'
-            key={item.courseId}
-            className='example-card'
-            onClick={() => select(item.courseId)}
-            aria-label={`${item.destinationCity} ${duration(item.totalDays)} 예상 경비 ₩${item.totalCost.toLocaleString('ko-KR')} 코스 보기`}>
-            <span className='example-photo'>
-              <Image
-                src={item.coverImageUrl}
-                alt=''
-                fill
-                loading='lazy'
-                sizes='(max-width: 540px) 76vw, (max-width: 700px) 48vw, (max-width: 940px) 32vw, (max-width: 1200px) 24vw, 290px'
-              />
-              <span>{duration(item.totalDays)}</span>
-            </span>
-            <span className='example-name'>
-              {item.destinationCity} <span>{item.destinationCountry}</span>
-              <Icon name='arrow' />
-            </span>
-            <span className='example-desc'>
-              예상 경비 ₩{item.totalCost.toLocaleString('ko-KR')}
-            </span>
-          </button>
+          <ExampleCard key={item.courseId} item={item} onOpen={onOpen} />
         ))}
       </div>
     </section>

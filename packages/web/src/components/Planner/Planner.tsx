@@ -4,15 +4,16 @@
  */
 'use client';
 import { useState, useEffect, useCallback } from 'react';
-import { skipToken, useQuery } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Header } from '@/components/Header';
 import { BookingShortcuts } from '@/components/Booking/BookingShortcuts';
 import { CourseResult } from '@/components/CourseResult';
 import { useCourses } from './useCourses';
+import { TravelArt } from './TravelArt';
 import { TripFields } from './TripFields';
 import { Suggestions, SavedCourses } from './Collection';
-import { examples } from './examples';
+import { examples, legacyExample } from './examples';
 import { Account, Preference, useSession } from './Account';
 import { Icon } from './controls';
 import { initialDraft, requestFor, takeDraft, saveForLogin } from './trip';
@@ -28,60 +29,16 @@ function updatePlannerHistory(route: string, action: 'push' | 'replace') {
     window.dispatchEvent(new window.Event('hashchange'));
 }
 
-function Art() {
+// 이전 해시로 열었던 북마크도 같은 일정의 대표 주소로 이동합니다.
+function LegacyExample({ path }: { path: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(path);
+  }, [router, path]);
   return (
-    <div className='travel-art' aria-hidden='true'>
-      <svg viewBox='0 0 500 220' fill='none'>
-        <path
-          d='M93 175C174 181 291 57 218 71C148 85 247 219 380 83'
-          stroke='currentColor'
-          strokeLinecap='round'
-          strokeWidth='2.7'
-          strokeDasharray='5 9'
-        />
-      </svg>
-      <Image
-        src='/planner/cloud.png'
-        alt=''
-        width={1024}
-        height={1024}
-        className='plan-cloud small'
-        sizes='90px'
-      />
-      <Image
-        src='/planner/cloud.png'
-        alt=''
-        width={1024}
-        height={1024}
-        className='plan-cloud large'
-        sizes='128px'
-      />
-      <Image
-        src='/planner/map.png'
-        alt=''
-        width={1024}
-        height={1024}
-        className='plan-map'
-        sizes='(max-width: 540px) 22vw, (max-width: 1200px) 15vw, 178px'
-      />
-      <Image
-        src='/planner/map-marker.png'
-        alt=''
-        width={1024}
-        height={1024}
-        className='plan-marker'
-        sizes='(max-width: 540px) 11vw, (max-width: 1200px) 7vw, 90px'
-      />
-      <Image
-        src='/planner/booking-flight.png'
-        alt=''
-        width={1024}
-        height={1024}
-        className='plan-flight'
-        sizes='(max-width: 540px) 31vw, (max-width: 1200px) 19vw, 214px'
-        priority
-      />
-    </div>
+    <p className='plan-empty' role='status'>
+      추천 코스를 열고 있어요…
+    </p>
   );
 }
 
@@ -158,16 +115,7 @@ export function Planner() {
   const user = auth.session?.user;
   const library = route === 'my-courses';
   const requested = route?.startsWith('course/') ? route.slice(7) : '';
-  const sample = examples.find((item) => 'example/' + item.courseId === route);
-  const preview = useQuery(
-    {
-      queryKey: ['course-example', sample?.courseId],
-      queryFn: sample?.load ?? skipToken,
-      staleTime: Infinity,
-      retry: false,
-    },
-    auth.queryClient,
-  );
+  const sample = legacyExample('#' + route);
   const courses = useCourses(
     user?.userId ?? null,
     expire,
@@ -179,6 +127,9 @@ export function Planner() {
     if (next !== route) updatePlannerHistory(next, 'push');
     setRoute(next);
     window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  function keepDraft() {
+    saveForLogin(draft, false);
   }
   function home() {
     clearCourse();
@@ -196,13 +147,31 @@ export function Planner() {
   }
   function backFromCourse() {
     if (history.state?.plannerEntry) history.back();
-    else if (sample) home();
     else myCourses();
   }
   useEffect(() => {
     const restored = takeDraft();
-    if (restored) setDraft(restored.draft);
-    const login = new URLSearchParams(location.search).get('login');
+    const params = new URLSearchParams(location.search);
+    const example = examples.find(
+      (item) => item.courseId === params.get('destination'),
+    );
+    if (example) {
+      setDraft({
+        ...(restored?.draft ?? initialDraft),
+        destination: {
+          country: example.destinationCountry,
+          city: example.destinationCity,
+        },
+      });
+      params.delete('destination');
+      const query = params.toString();
+      history.replaceState(
+        history.state,
+        '',
+        '/' + (query ? '?' + query : '') + location.hash,
+      );
+    } else if (restored) setDraft(restored.draft);
+    const login = params.get('login');
     if (login === 'success' || login === 'error' || login === 'cancelled')
       updatePlannerHistory('', 'replace');
     if (login === 'error') {
@@ -318,6 +287,7 @@ export function Planner() {
         onAccount={openAccount}
         onHome={home}
         onLibrary={myCourses}
+        onExplore={keepDraft}
       />
       <main id='main-content' tabIndex={-1} className='planner'>
         {auth.message && !dialog && (
@@ -334,9 +304,10 @@ export function Planner() {
             conditionsIgnored={courses.conditionsIgnored}
             onBack={home}
           />
+        ) : sample ? (
+          <LegacyExample path={sample.path} />
         ) : courses.loadingDetail ||
-          (requested && user && !course && !alert) ||
-          (sample && preview.isPending && !course) ? (
+          (requested && user && !course && !alert) ? (
           <div className='plan-empty' role='status'>
             여행 일정을 불러오고 있어요…
             <span className='plan-progress' aria-hidden='true' />
@@ -347,35 +318,6 @@ export function Planner() {
             onBack={backFromCourse}
             onExpired={expire}
           />
-        ) : sample && preview.data ? (
-          <CourseResult
-            preview
-            course={preview.data}
-            onBack={backFromCourse}
-            onUseDestination={() => {
-              setDraft({
-                ...draft,
-                destination: {
-                  country: sample.destinationCountry,
-                  city: sample.destinationCity,
-                },
-              });
-              home();
-            }}
-          />
-        ) : sample ? (
-          <div className='plan-empty' role='alert'>
-            여행 코스를 불러오지 못했어요.
-            <button
-              type='button'
-              className='plan-primary'
-              onClick={() => void preview.refetch()}>
-              다시 시도
-            </button>
-            <button type='button' onClick={home}>
-              홈으로 돌아가기
-            </button>
-          </div>
         ) : library && !auth.session && !auth.failed ? (
           showSaved(true)
         ) : requested && !auth.session && !auth.failed ? (
@@ -417,7 +359,7 @@ export function Planner() {
                       드려요.
                     </p>
                   </div>
-                  <Art />
+                  <TravelArt />
                 </div>
                 <TripFields
                   key={formVersion}
@@ -438,7 +380,7 @@ export function Planner() {
               }}
             />
             {user && showSaved(false)}
-            <Suggestions select={(id) => navigate('example/' + id)} />
+            <Suggestions onOpen={keepDraft} />
           </>
         )}
       </main>

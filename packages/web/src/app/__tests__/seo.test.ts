@@ -22,3 +22,25 @@ describe('SEO Configuration', () => {
     expect(urls.some((url) => url.endsWith('/privacy'))).toBe(true);
   });
 });
+
+it('탐색과 추천 일정만 공개 목록에 추가하고 개인 및 임시 경로와 임의 수정일은 제외한다', () => {
+  const entries = sitemap();
+  const paths = entries.map(({ url }) => new URL(url).pathname);
+  expect(paths.sort()).toEqual(
+    [
+      '/',
+      '/about',
+      '/booking',
+      '/data-deletion',
+      '/privacy',
+      '/terms',
+      '/destinations',
+      '/itineraries/jeju-3-days',
+      '/itineraries/kyoto-2-days',
+      '/itineraries/paris-4-days',
+      '/itineraries/bangkok-2-days',
+      '/itineraries/barcelona-4-days',
+    ].sort(),
+  );
+  expect(entries.every((entry) => !entry.lastModified)).toBe(true);
+});

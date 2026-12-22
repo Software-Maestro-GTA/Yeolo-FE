@@ -82,9 +82,9 @@ const course: CourseDetail = {
 
 it('선택한 일차의 지도·번호순 방문지와 도착지 길찾기만 제공하고 첫 장소에는 핀만 표시한다', () => {
   const back = jest.fn();
-  const ui = render(<CourseResult course={course} onBack={back} preview />);
+  const ui = render(<CourseResult course={course} onBack={back} />);
   expect(ui.getByRole('heading', { name: course.title })).toBeTruthy();
-  expect(ui.queryByRole('button', { name: /공유/ })).toBeNull();
+  expect(ui.getByRole('button', { name: '공유 링크 복사' })).toBeTruthy();
   expect(ui.getByAltText('1일차 여행 지도').getAttribute('src')).toBe(
     course.itinerary.days[0].mapImageUrl,
   );
@@ -175,16 +175,13 @@ it('총 예상 경비 아래의 예약 링크에 코스의 여행지, 공항과 
 });
 
 it('예시에서는 임시 날짜와 공유를 숨기고 예약 시 여행지만 전달한다', () => {
-  const onUseDestination = jest.fn();
   const ui = render(
     <CourseResult
       course={{ ...course, coverImageUrl: '/images/dest-kyoto.png' }}
-      onBack={jest.fn()}
       preview
-      onUseDestination={onUseDestination}
     />,
   );
-  fireEvent.click(ui.getByRole('button', { name: 'Day 2' }));
+  fireEvent.click(ui.getByRole('button', { name: 'Day 2 ₩3,000' }));
   const image = new URL(ui.getByAltText('도쿄').getAttribute('src')!, origin);
   expect(image.searchParams.get('url') ?? image.pathname).toBe(
     '/images/dest-kyoto.png',
@@ -197,8 +194,14 @@ it('예시에서는 임시 날짜와 공유를 숨기고 예약 시 여행지만
   expect(params.has('start')).toBe(false);
   expect(params.has('end')).toBe(false);
   expect(ui.queryByRole('button', { name: /공유/ })).toBeNull();
-  fireEvent.click(ui.getByRole('button', { name: '이 여행지로 코스 만들기' }));
-  expect(onUseDestination).toHaveBeenCalledTimes(1);
+  expect(
+    ui
+      .getByRole('link', { name: '이 여행지로 코스 만들기' })
+      .getAttribute('href'),
+  ).toBe('/?destination=' + course.courseId);
+  expect(
+    ui.getByRole('link', { name: '여행지 탐색' }).getAttribute('href'),
+  ).toBe('/destinations');
 });
 
 it('초대 링크 발급이 거절되면 안내하고 재시도하면 링크를 복사한다', async () => {

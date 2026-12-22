@@ -6,20 +6,22 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { courseBookingContext, type CourseDetail } from '@yeolo/common';
+import Link from 'next/link';
+import {
+  courseBookingContext,
+  type CourseDetail,
+  type ItineraryDay,
+} from '@yeolo/common';
 import { BookingShortcuts } from '@/components/Booking/BookingShortcuts';
 import { ArrowRightIcon, MiniMapPinIcon } from '@/components/Icons';
 import { DayMap } from './DayMap';
 import { ShareCourse } from './ShareCourse';
 import { StopCard } from './StopCard';
 
-interface CourseResultProps {
-  course: CourseDetail;
-  onBack: () => void;
-  onExpired?: () => void;
-  preview?: boolean;
-  onUseDestination?: () => void;
-}
+type CourseResultProps = { course: CourseDetail } & (
+  | { preview: true }
+  | { preview?: false; onBack: () => void; onExpired?: () => void }
+);
 
 function Budget({ course }: { course: CourseDetail }) {
   const [local, setLocal] = useState(false);
@@ -79,6 +81,74 @@ function Budget({ course }: { course: CourseDetail }) {
   );
 }
 
+function dayBudget(day: ItineraryDay) {
+  return (
+    '₩' +
+    day.stops
+      .reduce((total, stop) => total + (stop.cost ?? 0), 0)
+      .toLocaleString('ko-KR')
+  );
+}
+
+function DaySchedule({
+  day,
+  preview,
+}: {
+  day?: ItineraryDay;
+  preview?: boolean;
+}) {
+  const stops = day
+    ? [...day.stops].sort((a, b) => a.sequence - b.sequence)
+    : [];
+  return (
+    <div className='-mx-5 bg-surface p-5 md:mx-0 md:rounded-3xl lg:p-6'>
+      {day && (
+        <div className='mb-4'>
+          <h2
+            className='flex items-center justify-between font-semibold text-muted'
+            aria-live='polite'>
+            {day.day}일차
+            {!preview && day.date && (
+              <time
+                dateTime={day.date}
+                className='ml-2 mr-auto text-sm font-medium'>
+                {day.date.replaceAll('-', '.')}
+              </time>
+            )}
+            <span className='text-sm font-medium'>방문지 {stops.length}곳</span>
+          </h2>
+          {day.memo && (
+            <p className='mt-2 text-sm leading-relaxed text-muted'>
+              {day.memo}
+              {preview && (
+                <span className='[@media(scripting:enabled)]:hidden'>
+                  {' '}
+                  · {dayBudget(day)}
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+      {stops.length ? (
+        <ol className='grid gap-4'>
+          {stops.map((stop, index) => (
+            <StopCard
+              key={stop.sequence}
+              stop={stop}
+              previous={stops[index - 1]?.place}
+            />
+          ))}
+        </ol>
+      ) : (
+        <p className='rounded-2xl bg-white p-8 text-center text-sm text-muted'>
+          등록된 방문지가 없어요.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Itinerary({
   course,
   preview,
@@ -86,15 +156,13 @@ function Itinerary({
   const [selected, setSelected] = useState(0);
   const days = [...course.itinerary.days].sort((a, b) => a.day - b.day);
   const day = days[selected] ?? days[0];
-  const stops = day
-    ? [...day.stops].sort((a, b) => a.sequence - b.sequence)
-    : [];
   const endDate = days[days.length - 1]?.date;
   const booking = courseBookingContext(course, 'flight');
 
   return (
     <div className='grid grid-cols-1 items-start gap-6 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-8 lg:gap-12'>
-      <section className='grid min-w-0 grid-cols-1 gap-5 md:sticky md:top-24'>
+      <section
+        className={`grid min-w-0 grid-cols-1 gap-5 md:top-24 ${preview ? 'md:[@media(min-height:62rem)]:sticky' : 'md:sticky'}`}>
         <header>
           <p className='mb-2 flex flex-wrap items-center gap-x-2 text-sm font-semibold text-blue-ink'>
             <MiniMapPinIcon aria-hidden />
@@ -108,20 +176,26 @@ function Itinerary({
           <h1 className='text-2xl font-bold leading-tight tracking-tight lg:text-3xl'>
             {course.title}
           </h1>
-          <p className='mt-2 text-base font-medium text-muted'>
-            {!preview && course.startDate && (
-              <>
-                {course.startDate.replaceAll('-', '.')}
-                {endDate &&
-                  endDate !== course.startDate &&
-                  ' – ' + endDate.replaceAll('-', '.')}{' '}
-                ·{' '}
-              </>
-            )}
-            {course.totalDays === 1
-              ? '당일 여행'
-              : `${course.totalDays - 1}박 ${course.totalDays}일`}
-          </p>
+          {preview && course.recommendationReason ? (
+            <p className='mt-2 leading-relaxed text-muted'>
+              {course.recommendationReason}
+            </p>
+          ) : (
+            <p className='mt-2 text-base font-medium text-muted'>
+              {!preview && course.startDate && (
+                <>
+                  {course.startDate.replaceAll('-', '.')}
+                  {endDate &&
+                    endDate !== course.startDate &&
+                    ' – ' + endDate.replaceAll('-', '.')}{' '}
+                  ·{' '}
+                </>
+              )}
+              {course.totalDays === 1
+                ? '당일 여행'
+                : `${course.totalDays - 1}박 ${course.totalDays}일`}
+            </p>
+          )}
           {course.tags?.length > 0 && (
             <ul className='mt-3 flex flex-wrap gap-2'>
               {course.tags.map((tag, index) => (
@@ -142,7 +216,15 @@ function Itinerary({
             coverImageUrl={course.coverImageUrl}
           />
         )}
-        <Budget course={course} />
+        <div>
+          <Budget course={course} />
+          {preview && (
+            <p className='mt-2 text-sm leading-relaxed text-muted'>
+              항공·숙박·식사와 방문지별 비용을 더한 예시예요. 현지 교통비는
+              별도이며 실제 금액은 예약 시점에 따라 달라져요.
+            </p>
+          )}
+        </div>
         <BookingShortcuts
           variant='course'
           context={
@@ -151,7 +233,7 @@ function Itinerary({
               : booking
           }
         />
-        {course.recommendationReason && (
+        {!preview && course.recommendationReason && (
           <p className='flex items-start gap-2 text-sm leading-relaxed text-muted'>
             <Image
               src='/planner/detail/reason.svg'
@@ -168,103 +250,121 @@ function Itinerary({
         <div
           role='group'
           aria-label='여행 일차 선택'
-          className='mb-4 flex flex-wrap gap-2'>
-          {days.map(({ day: number }, index) => (
+          className={
+            preview
+              ? 'mb-5 grid gap-2 [@media(scripting:none)]:hidden'
+              : 'mb-4 flex flex-wrap gap-2'
+          }>
+          {days.map((item, index) => (
             <button
-              key={number}
+              key={item.day}
               type='button'
-              aria-pressed={day.day === number}
+              aria-pressed={day.day === item.day}
+              aria-controls={preview ? 'day-' + item.day : undefined}
               onClick={() => setSelected(index)}
-              className='min-h-10 rounded-full border border-card-border bg-surface px-4 py-2 text-sm font-semibold text-navy transition hover:bg-mint-light aria-pressed:border-navy aria-pressed:bg-navy aria-pressed:text-white'>
-              Day {number}
+              className={
+                preview
+                  ? 'group flex min-h-12 items-center gap-3 rounded-2xl border border-card-border p-2 pr-3 text-left text-sm font-medium transition hover:bg-bg-soft aria-pressed:border-primary aria-pressed:bg-bg-soft'
+                  : 'min-h-10 rounded-full border border-card-border bg-surface px-4 py-2 text-sm font-semibold text-navy transition hover:bg-mint-light aria-pressed:border-navy aria-pressed:bg-navy aria-pressed:text-white'
+              }>
+              <span
+                className={
+                  preview
+                    ? 'shrink-0 rounded-full bg-surface px-3 py-2 font-semibold group-aria-pressed:bg-navy group-aria-pressed:text-white'
+                    : undefined
+                }>
+                Day {item.day}
+              </span>
+              {preview && (
+                <>
+                  <span>{item.memo}</span>
+                  <span className='ml-auto shrink-0 tabular-nums text-muted'>
+                    {dayBudget(item)}
+                  </span>
+                </>
+              )}
             </button>
           ))}
         </div>
-        <div className='-mx-5 bg-surface p-5 md:mx-0 md:rounded-3xl lg:p-6'>
-          {day && (
-            <div className='mb-4'>
-              <h2
-                className='flex items-center justify-between font-semibold text-muted'
-                aria-live='polite'>
-                {day.day}일차
-                {!preview && day.date && (
-                  <time
-                    dateTime={day.date}
-                    className='ml-2 mr-auto text-sm font-medium'>
-                    {day.date.replaceAll('-', '.')}
-                  </time>
-                )}
-                <span className='text-sm font-medium'>
-                  방문지 {stops.length}곳
-                </span>
-              </h2>
-              {day.memo && (
-                <p className='mt-2 text-sm leading-relaxed text-muted'>
-                  {day.memo}
-                </p>
-              )}
+        {preview ? (
+          // 공개 코스는 모든 일차를 정적 HTML에 포함하고 개인 코스는 선택한 일차만 렌더링합니다.
+          days.map((item) => (
+            <div
+              key={item.day}
+              id={'day-' + item.day}
+              className={
+                day.day !== item.day
+                  ? '[@media(scripting:enabled)]:hidden'
+                  : undefined
+              }>
+              <DaySchedule day={item} preview />
             </div>
-          )}
-          {stops.length ? (
-            <ol className='grid gap-4'>
-              {stops.map((stop, index) => (
-                <StopCard
-                  key={stop.sequence}
-                  stop={stop}
-                  previous={stops[index - 1]?.place}
-                />
-              ))}
-            </ol>
-          ) : (
-            <p className='rounded-2xl bg-white p-8 text-center text-sm text-muted'>
-              등록된 방문지가 없어요.
-            </p>
-          )}
-        </div>
+          ))
+        ) : (
+          <DaySchedule day={day} />
+        )}
       </section>
     </div>
   );
 }
 
 /**
- * @param props 조회한 코스, 이전 화면으로 돌아갈 동작, 예시 여부 및 여행지 적용 동작
- * @returns 선택한 일차를 확인할 수 있는 코스 상세 화면
+ * @param props 개인 코스의 뒤로 가기·공유 동작 또는 공개 예시 코스
+ * @returns 선택한 일차의 지도와 여행 일정
  */
-export function CourseResult({
-  course,
-  onBack,
-  onExpired,
-  preview,
-  onUseDestination,
-}: CourseResultProps) {
+export function CourseResult(props: CourseResultProps) {
+  const { course, preview } = props;
   return (
     <article className='mx-auto max-w-[68.75rem] px-5 pb-16 pt-5 text-navy sm:px-8 lg:pt-8'>
-      <div className='mb-5 flex items-start justify-between gap-4 lg:mb-8'>
-        <button
-          type='button'
-          onClick={onBack}
-          className='-ml-1 flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-muted hover:text-navy'>
-          <Image src='/planner/detail/back.svg' alt='' width={24} height={24} />
-          뒤로 가기
-        </button>
-        {preview ? (
-          onUseDestination && (
-            <button
-              type='button'
-              onClick={onUseDestination}
-              className='flex min-h-11 items-center gap-1 rounded-xl bg-primary px-4 text-sm font-bold text-navy transition hover:bg-mint-light'>
-              이 여행지로 코스 만들기
-              <ArrowRightIcon aria-hidden className='size-4 shrink-0' />
-            </button>
-          )
-        ) : (
+      {preview ? (
+        <div className='mb-5 flex flex-wrap items-center justify-between gap-2 lg:mb-8'>
+          <nav
+            aria-label='현재 위치'
+            className='flex items-center gap-2 text-sm font-medium text-muted'>
+            <Link
+              href='/destinations'
+              className='flex min-h-11 items-center hover:text-blue-ink'>
+              <Image
+                src='/planner/detail/back.svg'
+                alt=''
+                width={24}
+                height={24}
+              />
+              여행지 탐색
+            </Link>
+            <span className='flex items-center gap-2 max-sm:sr-only'>
+              <span aria-hidden>/</span>
+              <span aria-current='page'>{course.destinationCity}</span>
+            </span>
+          </nav>
+          <Link
+            href={'/?destination=' + encodeURIComponent(course.courseId)}
+            className='flex min-h-11 items-center gap-1 rounded-xl bg-primary px-3 sm:px-4 text-sm font-bold text-navy transition hover:bg-mint-light'>
+            이 여행지로 코스 만들기
+            <ArrowRightIcon aria-hidden className='size-4 shrink-0' />
+          </Link>
+        </div>
+      ) : (
+        <div className='mb-5 flex items-start justify-between gap-4 lg:mb-8'>
+          <button
+            type='button'
+            onClick={props.onBack}
+            className='-ml-1 flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-muted hover:text-navy'>
+            <Image
+              src='/planner/detail/back.svg'
+              alt=''
+              width={24}
+              height={24}
+            />
+            뒤로 가기
+          </button>
           <ShareCourse
             key={course.courseId}
             courseId={course.courseId}
-            onExpired={onExpired}
+            onExpired={props.onExpired}
           />
-        )}
-      </div>
+        </div>
+      )}
       <Itinerary key={course.courseId} course={course} preview={preview} />
     </article>
   );

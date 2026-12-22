@@ -1,50 +1,21 @@
 /**
  * @file sitemap.ts
- * @description 검색 엔진 색인을 위한 동적 사이트맵(sitemap.xml) 생성 설정
+ * @description 대표 주소가 있는 공개 화면과 추천 코스만 사이트맵에 포함합니다.
  */
-
 import type { MetadataRoute } from 'next';
+import { examples } from '@/components/Planner/examples';
+import { absoluteUrl } from '@/lib/seo';
 
+/** @returns 콘텐츠 수정일이 확인되지 않은 페이지는 날짜를 생략한 사이트맵 */
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.yeolo.app';
-  const currentDate = new Date();
-
   return [
-    {
-      url: `${baseUrl}/`,
-      lastModified: currentDate,
-      changeFrequency: 'weekly',
-      priority: 1.0,
-    },
-    {
-      url: `${baseUrl}/booking`,
-      lastModified: currentDate,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/about`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.7,
-    },
-    {
-      url: `${baseUrl}/terms`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/privacy`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/data-deletion`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-  ];
+    '/',
+    '/destinations',
+    ...examples.map(({ path }) => path),
+    '/booking',
+    '/about',
+    '/terms',
+    '/privacy',
+    '/data-deletion',
+  ].map((path) => ({ url: absoluteUrl(path) }));
 }

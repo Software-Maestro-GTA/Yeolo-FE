@@ -1,8 +1,9 @@
-'use client';
 /**
  * @file Header.tsx
- * @description 기기별 다운로드 경로와 키보드 접근 가능한 모바일 메뉴를 제공하는 UI v3 헤더
+ * @description 기기별 다운로드 경로와 키보드로 이용할 수 있는 공통 탐색 메뉴를 제공합니다.
  */
+'use client';
+
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -11,13 +12,14 @@ import { useSessionPreview } from '@/components/Planner/SessionProvider';
 
 export interface HeaderProps {
   className?: string;
-  active?: 'home' | 'library' | 'taste' | 'about' | 'booking';
+  active?: 'home' | 'destinations' | 'library' | 'taste' | 'about' | 'booking';
   onAccount?: () => void;
   signedIn?: boolean;
   sessionFailed?: boolean;
   accountPending?: boolean;
   onHome?: () => void;
   onLibrary?: () => void;
+  onExplore?: () => void;
 }
 
 // 라우트 준비 중에도 이전 화면에서 이미 확인한 계정 표시를 유지합니다.
@@ -34,7 +36,10 @@ function AccountPreview() {
   );
 }
 
-/** 코스, 앱 소개와 계정 메뉴를 데스크톱과 모바일에서 함께 사용합니다. */
+/**
+ * @param props 현재 메뉴, 로그인 상태와 계정 및 코스 화면 전환 동작
+ * @returns 데스크톱과 모바일에서 같은 메뉴를 제공하는 헤더
+ */
 export function Header({
   className = '',
   active,
@@ -44,6 +49,7 @@ export function Header({
   accountPending,
   onHome,
   onLibrary,
+  onExplore,
 }: HeaderProps) {
   const menuItems = [
     {
@@ -51,6 +57,11 @@ export function Header({
       href: '/',
       current: active === 'home',
       action: onHome,
+    },
+    {
+      label: '여행지 탐색',
+      href: '/destinations',
+      current: active === 'destinations',
     },
     {
       label: '내 코스',
@@ -87,6 +98,7 @@ export function Header({
       aria-current={current ? 'page' : undefined}
       onNavigate={(event) => {
         setIsMobileMenuOpen(false);
+        if (href === '/destinations') onExplore?.();
         if (action) {
           event.preventDefault();
           action();

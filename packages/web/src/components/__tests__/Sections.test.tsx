@@ -72,18 +72,18 @@ it('switches guide content and selection state when choosing a step', () => {
 it('opens each available sample itinerary directly in the web planner', () => {
   render(<DestinationsSection />);
   for (const [name, id] of [
-    ['제주', 'jeju'],
-    ['교토', 'kyoto'],
-    ['파리', 'paris'],
-    ['방콕', 'bangkok'],
-    ['바르셀로나', 'barcelona'],
+    ['제주', 'jeju-3-days'],
+    ['교토', 'kyoto-2-days'],
+    ['파리', 'paris-4-days'],
+    ['방콕', 'bangkok-2-days'],
+    ['바르셀로나', 'barcelona-4-days'],
   ]) {
     expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     expect(
       screen.getByRole('link', {
         name: new RegExp(name + '.*코스 보기'),
       }),
-    ).toHaveAttribute('href', '/#example/' + id);
+    ).toHaveAttribute('href', '/itineraries/' + id);
   }
 });
 
