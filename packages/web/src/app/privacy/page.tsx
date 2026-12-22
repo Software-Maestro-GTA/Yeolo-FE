@@ -3,17 +3,19 @@
  * @description 여로(Yeolo) 개인정보처리방침 페이지
  */
 
-import type { Metadata } from 'next';
+import { pageMetadata } from '@/lib/seo';
 import Link from 'next/link';
 import { PolicyPage } from '@/components/PolicyPage';
 import { AnalyticsPreferences } from '@/components/Analytics/AnalyticsConsent';
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
+  path: '/privacy',
   title: '개인정보처리방침 | 여로 (Yeolo)',
   description:
     '초개인화 여행 플랫폼 여로(Yeolo)의 개인정보처리방침 안내 페이지입니다.',
-};
+});
 
+/** @returns 여로 개인정보처리방침 문서 */
 export default function PrivacyPolicyPage() {
   const articles = [
     {

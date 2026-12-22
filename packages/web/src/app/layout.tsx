@@ -5,7 +5,7 @@
 
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
-import { DEFAULT_SHARE_IMAGE } from '@/lib/share-image';
+import { absoluteUrl, shareMetadata, SITE_SUMMARY } from '@/lib/seo';
 import { AnalyticsTracker } from '@/components/Analytics/AnalyticsTracker';
 import { AnalyticsConsent } from '@/components/Analytics/AnalyticsConsent';
 import { SessionProvider } from '@/components/Planner/SessionProvider';
@@ -28,12 +28,8 @@ const pretendard = localFont({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL || 'https://www.yeolo.app',
-  ),
-  title: '여로 - 나만의 여행 코스 만들기',
-  description:
-    '여행지와 날짜, 예산을 선택하고 취향에 맞는 여행 코스를 만들어 보세요. 여로에서 일차별 일정과 지도를 확인하고 친구에게 공유할 수 있어요.',
+  metadataBase: new URL(absoluteUrl('/')),
+  ...shareMetadata(SITE_SUMMARY),
   keywords: [
     '여로',
     'Yeolo',
@@ -54,15 +50,6 @@ export const metadata: Metadata = {
       sizes: '180x180',
     },
   },
-  openGraph: {
-    title: '여로 - 나만의 여행 코스 만들기',
-    description:
-      '당신의 취향, MBTI를 분석해 세상에 단 하나뿐인 최적의 여행 코스를 실시간으로 설계합니다.',
-    siteName: '여로 (Yeolo)',
-    locale: 'ko_KR',
-    type: 'website',
-    images: [DEFAULT_SHARE_IMAGE],
-  },
   verification: {
     other: {
       'naver-site-verification': 'ca292c86b14febd51d46b46cb73272f3beafddab',
@@ -70,6 +57,7 @@ export const metadata: Metadata = {
   },
 };
 
+/** @param children 현재 페이지 @returns 공통 세션과 접근성 탐색을 포함한 문서 */
 export default function RootLayout({
   children,
 }: Readonly<{

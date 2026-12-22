@@ -4,16 +4,16 @@
  */
 
 import type { MetadataRoute } from 'next';
+import { absoluteUrl } from '@/lib/seo';
 
+/** @returns 공개 문서의 수집 규칙과 사이트맵 주소 */
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.yeolo.app';
-
   return {
     rules: {
       userAgent: '*',
       allow: '/',
       disallow: ['/api/'],
     },
-    sitemap: `${baseUrl}/sitemap.xml`,
+    sitemap: absoluteUrl('/sitemap.xml'),
   };
 }

@@ -3,15 +3,17 @@
  * @description 여로(Yeolo) 서비스 이용약관 페이지
  */
 
-import type { Metadata } from 'next';
+import { pageMetadata } from '@/lib/seo';
 import { PolicyPage } from '@/components/PolicyPage';
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
+  path: '/terms',
   title: '서비스 이용약관 | 여로 (Yeolo)',
   description:
     '초개인화 여행 플랫폼 여로(Yeolo)의 서비스 이용약관 안내 페이지입니다.',
-};
+});
 
+/** @returns 여로 서비스 이용약관 문서 */
 export default function TermsOfServicePage() {
   const articles = [
     {

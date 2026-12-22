@@ -3,7 +3,7 @@
  * @description 여로 웹과 앱의 회원 탈퇴 절차와 사용자 데이터 삭제 요청 방법을 안내합니다.
  */
 
-import type { Metadata } from 'next';
+import { pageMetadata } from '@/lib/seo';
 import Link from 'next/link';
 import { PolicyPage } from '@/components/PolicyPage';
 
@@ -14,12 +14,11 @@ const deletionMailHref = `mailto:yeolotrip@gmail.com?subject=${encodeURIComponen
   '안녕하세요. 여로 사용자 데이터 삭제를 요청합니다.\n\n가입한 이메일 주소:\n삭제를 요청하는 내용:\n앱에서 탈퇴하기 어려운 경우 그 사유 (선택):\n\n비밀번호나 인증번호는 기재하지 마세요.',
 )}`;
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
+  path: '/data-deletion',
   title,
   description,
-  alternates: { canonical: '/data-deletion' },
-  openGraph: { title, description, url: '/data-deletion' },
-};
+});
 
 /** 로그인 없이 열람할 수 있는 데이터 삭제 절차 안내 페이지를 반환합니다. */
 export default function DataDeletionPage() {
