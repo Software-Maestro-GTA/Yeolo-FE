@@ -206,9 +206,7 @@ describe('Auth API & 401 Interceptor Unit Tests (API-AUTH-1~4)', () => {
           );
         });
 
-      const res = await logoutApi(API_URL, 'valid-token', {
-        refreshToken: 'ref-1',
-      });
+      const res = await logoutApi(API_URL, 'valid-token');
       expect(res.status).toBe(200);
       fetchSpy.mockRestore();
     });

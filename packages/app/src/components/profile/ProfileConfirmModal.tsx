@@ -1,6 +1,6 @@
 /**
  * @file ProfileConfirmModal.tsx
- * @description Bottom sheet modal component for confirming user logout and account withdrawal actions in ProfileScreen.
+ * @description Profile confirmation sheet with pending and retry states for account actions.
  */
 import React, { useEffect, useRef } from 'react';
 import {
@@ -23,6 +23,8 @@ export interface ProfileConfirmModalProps {
   confirmText: string;
   cancelText?: string;
   isDestructive?: boolean;
+  pending?: boolean;
+  errorMessage?: string;
   onClose: () => void;
   onConfirm: () => void;
 }
@@ -34,6 +36,8 @@ export const ProfileConfirmModal: React.FC<ProfileConfirmModalProps> = ({
   confirmText,
   cancelText = UI_STRINGS.PROFILE.CONFIRM_CANCEL,
   isDestructive = true,
+  pending = false,
+  errorMessage,
   onClose,
   onConfirm,
 }) => {
@@ -56,8 +60,10 @@ export const ProfileConfirmModal: React.FC<ProfileConfirmModalProps> = ({
       visible={visible}
       transparent
       animationType='fade'
-      onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
+      onRequestClose={() => {
+        if (!pending) onClose();
+      }}>
+      <TouchableWithoutFeedback disabled={pending} onPress={onClose}>
         <View style={styles.dimOverlay} testID='profile-confirm-modal-overlay'>
           <TouchableWithoutFeedback>
             <Animated.View
@@ -76,11 +82,21 @@ export const ProfileConfirmModal: React.FC<ProfileConfirmModalProps> = ({
               {Boolean(description) && (
                 <Text style={styles.modalSubTitle}>{description}</Text>
               )}
+              {errorMessage && (
+                <Text
+                  accessibilityRole='alert'
+                  style={[styles.modalSubTitle, styles.error]}>
+                  {errorMessage}
+                </Text>
+              )}
 
               {/* Action Buttons Group */}
               <View style={styles.buttonGroup}>
                 <TouchableOpacity
                   testID='btn-confirm-action'
+                  accessibilityRole='button'
+                  accessibilityState={{ busy: pending }}
+                  disabled={pending}
                   style={[
                     styles.actionButton,
                     isDestructive
@@ -94,6 +110,8 @@ export const ProfileConfirmModal: React.FC<ProfileConfirmModalProps> = ({
 
                 <TouchableOpacity
                   testID='btn-cancel-action'
+                  accessibilityRole='button'
+                  disabled={pending}
                   style={styles.cancelButton}
                   onPress={onClose}
                   activeOpacity={0.85}>
@@ -149,6 +167,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
   },
+  error: { color: palette.red500 },
   buttonGroup: {
     width: '100%',
     gap: 10,

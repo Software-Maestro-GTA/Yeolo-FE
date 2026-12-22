@@ -1,255 +1,141 @@
 /**
  * @file ReelRouteMap.test.tsx
- * @description Loaded-map capture, retry, timeout and stale snapshot cleanup contracts.
+ * @description Static itinerary map caching, fallback, retry and stale loading contracts.
  */
 import React from 'react';
+import { Image as NativeImage } from 'react-native';
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
+import { Image } from 'expo-image';
 import { ReelRouteMap } from '../src/components/course/ReelRouteMap';
-import * as service from '../src/services/courseReelService';
 import { renderWithQueryClient as render } from './test-utils';
 import { reelCourse } from './mocks/reel-fixtures';
 import { UI_STRINGS } from '../src/constants/strings';
 import { APP_CONFIG } from '../src/constants/config';
 
-jest.mock('react-native/Libraries/ReactNative/RendererProxy', () => ({
-  ...jest.requireActual('react-native/Libraries/ReactNative/RendererProxy'),
-  findNodeHandle: jest.fn(() => 42),
+jest.mock('expo-image', () => ({
+  Image: { getCachePathAsync: jest.fn(), prefetch: jest.fn() },
 }));
-jest.mock('react-native-maps', () => {
-  const React = require('react');
-  const { View } = require('react-native');
-  return {
-    __esModule: true,
-    PROVIDER_GOOGLE: 'google',
-    default: React.forwardRef((props: object, ref: unknown) =>
-      React.createElement(View, { ...props, ref }),
-    ),
-  };
-});
-jest.mock('../src/services/courseReelService', () => ({
-  ...jest.requireActual('../src/services/courseReelService'),
-  captureReelMap: jest.fn(),
-  deleteReel: jest.fn().mockResolvedValue(undefined),
-}));
-const snapshot = {
-  uri: 'file:///map-test.png',
-  points: [{ x: 0.3, y: 0.4, label: '1' }],
-};
-const mount = async () => {
+
+const day = reelCourse.itinerary.days[0];
+const path = '/cache/map.png';
+const snapshot = { uri: 'file:///cache/map.png', points: [] };
+const mount = async (mapImageUrl = day.mapImageUrl) => {
   const onReady = jest.fn();
-  const screen = await render(
+  const ui = await render(
     <ReelRouteMap
-      day={reelCourse.itinerary.days[0]}
+      day={{ ...day, mapImageUrl }}
       onReady={onReady}
       disabled={false}
     />,
   );
-  return { ...screen, onReady };
+  return { ...ui, onReady };
 };
 describe('ReelRouteMap', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-    (service.captureReelMap as jest.Mock).mockResolvedValue(snapshot);
+    jest
+      .spyOn(NativeImage, 'getSize')
+      .mockImplementation(async () => ({ width: 640, height: 320 }));
+    jest.mocked(Image.getCachePathAsync).mockReset().mockResolvedValue(path);
+    jest.mocked(Image.prefetch).mockReset().mockResolvedValue(true);
   });
   afterEach(() => {
     jest.restoreAllMocks();
     jest.useRealTimers();
   });
-  it('편집기의 숨은 지도는 날짜가 바뀌어도 로딩 문구를 표시하지 않는다', async () => {
-    const onReady = jest.fn();
-    const ui = await render(
+  it('상세 화면에서 불러온 지도의 로컬 파일만 전달한다', async () => {
+    const { onReady, queryByText } = await mount();
+    await waitFor(() => expect(onReady).toHaveBeenLastCalledWith(snapshot));
+    expect(queryByText(UI_STRINGS.REEL.MAP_LOADING)).toBeNull();
+    expect(Image.getCachePathAsync).toHaveBeenCalledWith(day.mapImageUrl);
+    expect(Image.prefetch).not.toHaveBeenCalled();
+  });
+  it('캐시에 손상된 이미지가 있으면 지도를 생략하고 재시도를 제공한다', async () => {
+    jest.mocked(NativeImage.getSize).mockImplementationOnce(async () => {
+      throw new Error('corrupt');
+    });
+    const { onReady, getByTestId } = await mount();
+    expect(NativeImage.getSize).toHaveBeenCalledWith(snapshot.uri);
+    expect(onReady).toHaveBeenLastCalledWith(null);
+    expect(getByTestId('reel-map-retry')).toBeTruthy();
+  });
+  it('캐시에 없으면 서버가 제공한 일차별 URL로 한 번 불러온다', async () => {
+    jest.mocked(Image.getCachePathAsync).mockResolvedValueOnce(null);
+    const { onReady, rerender } = await mount();
+    await waitFor(() => expect(onReady).toHaveBeenLastCalledWith(snapshot));
+    await rerender(
       <ReelRouteMap
-        compact
-        day={reelCourse.itinerary.days[0]}
+        day={{ ...day, memo: '수정' }}
         onReady={onReady}
         disabled={false}
       />,
     );
-    expect(ui.queryByText(UI_STRINGS.REEL.MAP_LOADING)).toBeNull();
-    await ui.rerender(
+    expect(Image.prefetch).toHaveBeenCalledTimes(1);
+    expect(Image.prefetch).toHaveBeenCalledWith(day.mapImageUrl, 'disk');
+    expect(Image.getCachePathAsync).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    null,
+    '',
+    'file:///photos/private.png',
+    'http://maps.test/first.png',
+  ])('지도 URL이 유효하지 않으면 사진만 내보낸다 (%s)', async (url) => {
+    const { onReady, queryByText } = await mount(url);
+    expect(onReady).toHaveBeenLastCalledWith(null);
+    expect(Image.getCachePathAsync).not.toHaveBeenCalled();
+    expect(Image.prefetch).not.toHaveBeenCalled();
+    expect(queryByText(UI_STRINGS.REEL.MAP_ERROR)).toBeNull();
+  });
+  it('지도 요청 실패 시 사진만 내보낼 수 있고 재시도할 수 있다', async () => {
+    jest.mocked(Image.getCachePathAsync).mockResolvedValueOnce(null);
+    jest.mocked(Image.prefetch).mockRejectedValueOnce(new Error('offline'));
+    const { onReady, findByText, getByTestId } = await mount();
+    await findByText(UI_STRINGS.REEL.MAP_ERROR);
+    expect(onReady).toHaveBeenLastCalledWith(null);
+    await fireEvent.press(getByTestId('reel-map-retry'));
+    expect(onReady).toHaveBeenLastCalledWith(snapshot);
+  });
+  it('지도 파일이 없는 경우 원격 URL을 네이티브 모듈에 전달하지 않는다', async () => {
+    jest.mocked(Image.getCachePathAsync).mockResolvedValue(null);
+    const { onReady, findByText } = await mount();
+    await findByText(UI_STRINGS.REEL.MAP_ERROR);
+    expect(onReady).toHaveBeenLastCalledWith(null);
+  });
+  it('날짜 변경 후 이전 날 지도가 늦게 도착해도 현재 지도를 유지한다', async () => {
+    let resolve!: (uri: string) => void;
+    jest.mocked(Image.getCachePathAsync).mockReturnValueOnce(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    );
+    const { onReady, rerender } = await mount();
+    expect(onReady).toHaveBeenLastCalledWith(undefined);
+    await rerender(
       <ReelRouteMap
-        compact
         day={reelCourse.itinerary.days[1]}
         onReady={onReady}
         disabled={false}
       />,
     );
-    expect(ui.queryByText(UI_STRINGS.REEL.MAP_LOADING)).toBeNull();
-    await fireEvent(ui.getByTestId('reel-google-map'), 'mapLoaded');
-    expect(onReady).toHaveBeenCalledWith(snapshot);
+    expect(Image.getCachePathAsync).toHaveBeenLastCalledWith(
+      reelCourse.itinerary.days[1].mapImageUrl,
+    );
+    await act(() => resolve('/cache/old.png'));
+    expect(onReady).toHaveBeenLastCalledWith(snapshot);
   });
-  it('Google 지도가 로드된 후 한 번 캡처하고 SDK 좌표를 전달한다', async () => {
-    const { getByTestId, onReady, unmount } = await mount();
-    const map = getByTestId('reel-google-map');
-    expect(map.props.provider).toBe('google');
-    expect(service.captureReelMap).not.toHaveBeenCalled();
-    await fireEvent(map, 'mapLoaded');
-    await fireEvent(map, 'mapLoaded');
-    expect(service.captureReelMap).toHaveBeenCalledTimes(1);
-    expect(service.captureReelMap).toHaveBeenCalledWith(42, [
-      { latitude: 35.01, longitude: 129.01, label: '1' },
-      { latitude: 35.02, longitude: 129.02, label: '2' },
-    ]);
-    expect(onReady).toHaveBeenCalledWith(snapshot);
-    await unmount();
-    expect(service.deleteReel).toHaveBeenCalledWith(snapshot.uri);
-  });
-  it('같은 날짜의 위치 변경·삭제에도 지도를 다시 만들고 남은 좌표로 범위를 계산한다', async () => {
-    const onReady = jest.fn();
-    const day = reelCourse.itinerary.days[0];
-    const ui = await render(
-      <ReelRouteMap day={day} onReady={onReady} disabled={false} />,
-    );
-    const previousMap = ui.getByTestId('reel-google-map');
-    await fireEvent(previousMap, 'mapLoaded');
-    const changed = {
-      ...day,
-      stops: [
-        {
-          ...day.stops[1],
-          place: { ...day.stops[1].place, latitude: 37.57, longitude: 126.98 },
-        },
-      ],
-    };
-    await ui.rerender(
-      <ReelRouteMap day={changed} onReady={onReady} disabled={false} />,
-    );
-    const nextMap = ui.getByTestId('reel-google-map');
-    expect(nextMap).not.toBe(previousMap);
-    expect(nextMap.props.initialRegion).toMatchObject({
-      latitude: 37.57,
-      longitude: 126.98,
-      latitudeDelta: 0.008,
-      longitudeDelta: 0.008,
-    });
-    expect(service.deleteReel).toHaveBeenCalledWith(snapshot.uri);
-    expect(onReady).toHaveBeenLastCalledWith(null);
-    await fireEvent(nextMap, 'mapLoaded');
-    expect(service.captureReelMap).toHaveBeenLastCalledWith(42, [
-      { latitude: 37.57, longitude: 126.98, label: '1' },
-    ]);
-  });
-  it('교체된 지도의 늦은 로딩 이벤트로 새 지도를 미리 캡처하지 않는다', async () => {
-    const onReady = jest.fn();
-    const day = reelCourse.itinerary.days[0];
-    const ui = await render(
-      <ReelRouteMap day={day} onReady={onReady} disabled={false} />,
-    );
-    const oldLoaded = ui.getByTestId('reel-google-map').props.onMapLoaded;
-    await ui.rerender(
-      <ReelRouteMap
-        day={{ ...day, stops: [day.stops[0]] }}
-        onReady={onReady}
-        disabled={false}
-      />,
-    );
-    await act(async () => oldLoaded());
-    expect(service.captureReelMap).not.toHaveBeenCalled();
-    await fireEvent(ui.getByTestId('reel-google-map'), 'mapLoaded');
-    expect(service.captureReelMap).toHaveBeenCalledTimes(1);
-  });
-  it('같은 좌표의 새 일정 객체는 지도 캡처를 다시 시작하지 않는다', async () => {
-    const onReady = jest.fn();
-    const day = reelCourse.itinerary.days[0];
-    const ui = await render(
-      <ReelRouteMap day={day} onReady={onReady} disabled={false} />,
-    );
-    await fireEvent(ui.getByTestId('reel-google-map'), 'mapLoaded');
-    const map = ui.getByTestId('reel-google-map');
-    onReady.mockClear();
-    await ui.rerender(
-      <ReelRouteMap
-        day={{ ...day, memo: '새 메모' }}
-        onReady={onReady}
-        disabled={false}
-      />,
-    );
-    expect(ui.getByTestId('reel-google-map')).toBe(map);
-    expect(onReady).not.toHaveBeenCalled();
-    expect(service.captureReelMap).toHaveBeenCalledTimes(1);
-  });
-  it('위치 변경 후 도착한 이전 캡처는 삭제하고 새 지도를 보존한다', async () => {
-    let resolve: (map: typeof snapshot) => void = () => {};
-    jest.mocked(service.captureReelMap).mockReturnValueOnce(
-      new Promise((r) => {
-        resolve = r;
-      }),
-    );
-    const onReady = jest.fn();
-    const day = reelCourse.itinerary.days[0];
-    const ui = await render(
-      <ReelRouteMap day={day} onReady={onReady} disabled={false} />,
-    );
-    await fireEvent(ui.getByTestId('reel-google-map'), 'mapLoaded');
-    const next = { ...snapshot, uri: 'file:///new-map.png' };
-    jest.mocked(service.captureReelMap).mockResolvedValueOnce(next);
-    await ui.rerender(
-      <ReelRouteMap
-        day={{ ...day, stops: [day.stops[1]] }}
-        onReady={onReady}
-        disabled={false}
-      />,
-    );
-    await fireEvent(ui.getByTestId('reel-google-map'), 'mapLoaded');
-    await act(async () => resolve(snapshot));
-    expect(onReady).toHaveBeenLastCalledWith(next);
-    expect(service.deleteReel).toHaveBeenCalledWith(snapshot.uri);
-    expect(service.deleteReel).not.toHaveBeenCalledWith(next.uri);
-  });
-  it('모든 장소가 없어지면 이전 캡처를 정리하고 빈 지도를 표시한다', async () => {
-    const onReady = jest.fn();
-    const day = reelCourse.itinerary.days[0];
-    const ui = await render(
-      <ReelRouteMap day={day} onReady={onReady} disabled={false} />,
-    );
-    await fireEvent(ui.getByTestId('reel-google-map'), 'mapLoaded');
-    await ui.rerender(
-      <ReelRouteMap
-        day={{ ...day, stops: [] }}
-        onReady={onReady}
-        disabled={false}
-      />,
-    );
-    expect(ui.queryByTestId('reel-google-map')).toBeNull();
-    expect(ui.getByText(UI_STRINGS.REEL.MAP_EMPTY)).toBeTruthy();
-    expect(onReady).toHaveBeenLastCalledWith(null);
-    expect(service.deleteReel).toHaveBeenCalledWith(snapshot.uri);
-  });
-  it('캡처 실패를 알리고 재시도하면 새 배경을 전달한다', async () => {
-    (service.captureReelMap as jest.Mock).mockRejectedValueOnce(
-      new Error('tiles'),
-    );
-    const { getByTestId, findByText, onReady } = await mount();
-    await fireEvent(getByTestId('reel-google-map'), 'mapLoaded');
-    await findByText(UI_STRINGS.REEL.MAP_ERROR);
-    await fireEvent.press(getByTestId('reel-map-retry'));
-    await fireEvent(getByTestId('reel-google-map'), 'mapLoaded');
-    await waitFor(() => expect(onReady).toHaveBeenCalledWith(snapshot));
-  });
-  it('날짜 변경이나 닫기 이후 늦게 도착한 지도 파일을 삭제한다', async () => {
-    let resolve: (map: typeof snapshot) => void = () => {};
-    (service.captureReelMap as jest.Mock).mockReturnValueOnce(
-      new Promise((r) => {
-        resolve = r;
-      }),
-    );
-    const { getByTestId, onReady, unmount } = await mount();
-    await fireEvent(getByTestId('reel-google-map'), 'mapLoaded');
-    await unmount();
-    await act(async () => {
-      resolve(snapshot);
-    });
-    expect(onReady).not.toHaveBeenCalledWith(snapshot);
-    expect(service.deleteReel).toHaveBeenCalledWith(snapshot.uri);
-  });
-  it('지도 로딩이 끝나지 않으면 재시도를 제공한다', async () => {
+  it('지도를 기다리다 시간을 넘기면 지도를 생략하고 늦은 응답을 무시한다', async () => {
     jest.useFakeTimers();
-    const { getByTestId, queryByText, onReady } = await mount();
-    await act(async () => {
-      jest.advanceTimersByTime(APP_CONFIG.REEL.MAP_TIMEOUT_MS);
-    });
-    expect(queryByText(UI_STRINGS.REEL.MAP_ERROR)).toBeTruthy();
+    let resolve!: (uri: string) => void;
+    jest.mocked(Image.getCachePathAsync).mockReturnValueOnce(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    );
+    const { onReady, getByTestId } = await mount();
+    await act(() => jest.advanceTimersByTime(APP_CONFIG.REEL.MAP_TIMEOUT_MS));
+    expect(onReady).toHaveBeenLastCalledWith(null);
     expect(getByTestId('reel-map-retry')).toBeTruthy();
+    await act(() => resolve('/cache/late.png'));
     expect(onReady).not.toHaveBeenCalledWith(snapshot);
+    expect(onReady).toHaveBeenLastCalledWith(null);
   });
 });

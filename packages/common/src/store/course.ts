@@ -7,12 +7,15 @@ import type { CourseCreateRequest, CourseState } from '../types/course';
 import {
   createCourseStreamApi,
   CourseStreamError,
+  type CourseStreamCallbacks,
   type CourseStreamErrorReason,
 } from '../api/course';
 import { ApiError } from '../api/errors';
 
 export interface CourseStoreState extends CourseState {
   errorReason: CourseStreamErrorReason | null;
+  /** Last public milestone reached. The current AI step can be arbitrary or repeated. */
+  progressStage: 'LOADING_TASTE_PREFERENCE' | 'GENERATING_COURSE' | null;
   setProgress: (step: string, message: string) => void;
   setComplete: (courseId: string) => void;
   setError: (error: string, errorCode?: number) => void;
@@ -23,66 +26,24 @@ export interface CourseStoreState extends CourseState {
     accessToken?: string,
     fetcher?: typeof createCourseStreamApi,
   ) => Promise<string | null>;
+  resumeCourse: (
+    fetcher: (callbacks: CourseStreamCallbacks) => Promise<string>,
+    signal?: AbortSignal,
+  ) => Promise<string | null>;
 }
 
-export const useCourseStore = create<CourseStoreState>((set, get) => ({
-  createdCourseId: null,
-  isGenerating: false,
-  progressStep: null,
-  progressMessage: null,
-  error: null,
-  errorCode: null,
-  errorReason: null,
+export const useCourseStore = create<CourseStoreState>((set, get) => {
+  let activeRun: symbol | null = null;
 
-  setProgress: (step: string, message: string) => {
-    set({
-      isGenerating: true,
-      progressStep: step,
-      progressMessage: message,
-      error: null,
-      errorCode: null,
-      errorReason: null,
-    });
-  },
-
-  setComplete: (courseId: string) => {
-    set({
-      createdCourseId: courseId,
-      isGenerating: false,
-      error: null,
-      errorCode: 200,
-      errorReason: null,
-    });
-  },
-
-  setError: (error: string, errorCode: number = 400) => {
-    set({
-      isGenerating: false,
-      error,
-      errorCode,
-      errorReason: null,
-    });
-  },
-
-  resetCourseState: () => {
-    set({
-      createdCourseId: null,
-      isGenerating: false,
-      progressStep: null,
-      progressMessage: null,
-      error: null,
-      errorCode: null,
-      errorReason: null,
-    });
-  },
-
-  createCourse: async (
-    apiUrl: string,
-    payload: CourseCreateRequest,
-    accessToken?: string,
-    fetcher = createCourseStreamApi,
-  ) => {
-    if (get().isGenerating) return null;
+  const runCourse = async (
+    fetcher: (callbacks: CourseStreamCallbacks) => Promise<string>,
+    signal?: AbortSignal,
+  ): Promise<string | null> => {
+    if (activeRun || get().isGenerating || signal?.aborted) return null;
+    const run = Symbol();
+    activeRun = run;
+    const ownsRun = () => activeRun === run && !signal?.aborted;
+    let completedId: string | null = null;
     set({
       isGenerating: true,
       error: null,
@@ -90,47 +51,122 @@ export const useCourseStore = create<CourseStoreState>((set, get) => ({
       errorReason: null,
       createdCourseId: null,
       progressStep: 'INIT',
+      progressStage: null,
       progressMessage: '코스 생성 준비 중...',
     });
 
     try {
-      const courseId = await fetcher(apiUrl, accessToken || '', payload, {
+      const courseId = await fetcher({
         onProgress: (event) => {
-          set({
-            isGenerating: true,
-            progressStep: event.step,
-            progressMessage: event.message,
-          });
+          if (!ownsRun() || completedId) return;
+          get().setProgress(event.step, event.message);
         },
         onComplete: (event) => {
-          set({
-            createdCourseId: event.data.courseId,
-            isGenerating: false,
-            error: null,
-            errorCode: 200,
-            errorReason: null,
-          });
+          if (!ownsRun()) return;
+          completedId = event.data.courseId;
+          get().setComplete(completedId);
         },
       });
 
+      if (!ownsRun()) return null;
       set({
         createdCourseId: courseId,
         isGenerating: false,
       });
-
       return courseId;
-    } catch (err: any) {
-      // The complete callback is authoritative even if transport cleanup fails.
-      if (get().createdCourseId) return get().createdCourseId;
-      const status = err instanceof ApiError ? err.status : 400;
-      const message = err?.message || '여행 조건 입력값이 올바르지 않습니다.';
+    } catch (error: unknown) {
+      if (!ownsRun()) return null;
+      // A terminal complete event wins over any subsequent transport cleanup error.
+      if (completedId) return completedId;
+
       set({
         isGenerating: false,
-        error: message,
-        errorCode: status,
-        errorReason: err instanceof CourseStreamError ? err.reason : null,
+        error:
+          (error instanceof Error && error.message) ||
+          '여행 조건 입력값이 올바르지 않습니다.',
+        errorCode: error instanceof ApiError ? error.status : 400,
+        errorReason: error instanceof CourseStreamError ? error.reason : null,
       });
       return null;
+    } finally {
+      if (activeRun === run) {
+        activeRun = null;
+        if (signal?.aborted) set({ isGenerating: false });
+      }
     }
-  },
-}));
+  };
+
+  return {
+    createdCourseId: null,
+    isGenerating: false,
+    progressStep: null,
+    progressStage: null,
+    progressMessage: null,
+    error: null,
+    errorCode: null,
+    errorReason: null,
+
+    setProgress: (step: string, message: string) => {
+      const previous = get().progressStage;
+      set({
+        isGenerating: true,
+        progressStep: step,
+        progressStage:
+          step === 'GENERATING_COURSE' || previous === 'GENERATING_COURSE'
+            ? 'GENERATING_COURSE'
+            : step === 'LOADING_TASTE_PREFERENCE'
+              ? step
+              : previous,
+        progressMessage: message,
+        error: null,
+        errorCode: null,
+        errorReason: null,
+      });
+    },
+
+    setComplete: (courseId: string) => {
+      set({
+        createdCourseId: courseId,
+        isGenerating: false,
+        error: null,
+        errorCode: 200,
+        errorReason: null,
+      });
+    },
+
+    setError: (error: string, errorCode: number = 400) => {
+      set({
+        isGenerating: false,
+        error,
+        errorCode,
+        errorReason: null,
+      });
+    },
+
+    resetCourseState: () => {
+      activeRun = null;
+      set({
+        createdCourseId: null,
+        isGenerating: false,
+        progressStep: null,
+        progressStage: null,
+        progressMessage: null,
+        error: null,
+        errorCode: null,
+        errorReason: null,
+      });
+    },
+
+    createCourse: (
+      apiUrl,
+      payload,
+      accessToken,
+      fetcher = createCourseStreamApi,
+    ) =>
+      runCourse((callbacks) =>
+        fetcher(apiUrl, accessToken || '', payload, callbacks),
+      ),
+
+    resumeCourse: runCourse,
+  };
+});

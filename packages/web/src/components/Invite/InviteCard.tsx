@@ -1,88 +1,97 @@
 /**
  * @file InviteCard.tsx
- * @description 초대한 사람, 여행 코스와 일정, 링크 유효기간을 보여주는 초대 카드
+ * @description 초대된 여행의 대표 사진, 초대한 사람, 여행 기간과 링크 기한을 표시합니다.
  */
-import Image from 'next/image';
+import type { ReactNode } from 'react';
 import {
   formatYYYYMMDD,
   type ShareLinkDetailResponseData,
 } from '@yeolo/common';
 import { MapPinIcon, CalendarCheckIcon } from '@/components/Icons';
+import { duration } from '@/components/Planner/trip';
+import { InviteImage } from './InviteImage';
 
 export interface InviteCardProps {
   data: ShareLinkDetailResponseData;
+  children?: ReactNode;
   className?: string;
 }
 
-/** 전달받은 초대 정보를 제목과 일정 중심의 여행 카드로 표시합니다. */
-export function InviteCard({ data, className = '' }: InviteCardProps) {
+export function InviteCard({
+  data,
+  children,
+  className = '',
+}: InviteCardProps) {
   const { course, inviter, expiresAt } = data;
-  const inviterName = inviter.displayName || '여행자';
-
+  const name = inviter.displayName?.trim();
   return (
     <article
-      className={`invite-card ${className}`}
+      className={'invite-card ' + className}
       aria-labelledby='invite-course-title'>
-      <div className='invite-card-top'>
+      <div className='invite-cover'>
+        <InviteImage
+          src={course.coverImageUrl}
+          alt={course.destinationCity + ' 코스 대표 사진'}
+        />
+        <span className='invite-destination'>
+          <MapPinIcon className='size-4 shrink-0' aria-hidden />
+          {course.destinationCountry} {course.destinationCity}
+        </span>
+      </div>
+      <div className='invite-body'>
         <div className='invite-sender'>
           <div className='invite-avatar'>
-            {inviter.profileImageUrl ? (
-              <Image
-                src={inviter.profileImageUrl}
-                alt={inviterName}
-                fill
-                sizes='44px'
-              />
-            ) : (
-              <span aria-hidden='true'>{inviterName.charAt(0)}</span>
-            )}
+            <InviteImage
+              avatar
+              src={inviter.profileImageUrl}
+              alt={name || '여행자'}
+            />
           </div>
-          <div>
-            <span className='invite-label'>당신에게 도착한 여행 초대</span>
-            <p>
-              {inviter.displayName
-                ? `${inviter.displayName}님이 여행 코스에 초대했습니다!`
-                : '여행 코스에 초대받았습니다!'}
-            </p>
-          </div>
+          <p>
+            {name
+              ? name + '님이 여행 코스에 초대했습니다!'
+              : '여행 코스에 초대받았습니다!'}
+          </p>
         </div>
-      </div>
-      <div className='invite-card-body'>
-        <span className='invite-label'>함께 떠날 여행</span>
         <h1 id='invite-course-title'>{course.title}</h1>
-        <p className='invite-destination'>
-          <MapPinIcon size={18} aria-hidden='true' />
-          <span>
-            {course.destinationCountry} {course.destinationCity}
-          </span>
-        </p>
         <dl className='invite-facts'>
           <div>
             <dt>
-              <CalendarCheckIcon size={17} aria-hidden='true' />
+              <CalendarCheckIcon className='size-4' aria-hidden />
               출발일
             </dt>
-            <dd>{course.startDate}</dd>
-          </div>
-          <div>
-            <dt>여행 기간</dt>
             <dd>
-              {course.totalDays}일<span>의 새로운 발견</span>
+              <time dateTime={course.startDate}>{course.startDate}</time>
             </dd>
           </div>
+          <div>
+            <dt>
+              <svg
+                aria-hidden
+                width='16'
+                height='16'
+                viewBox='0 0 24 24'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='1.8'
+                strokeLinecap='round'>
+                <circle cx='12' cy='12' r='9' />
+                <path d='M12 7v5l3 2' />
+              </svg>
+              여행 기간
+            </dt>
+            <dd>{duration(course.totalDays)}</dd>
+          </div>
         </dl>
-        <div className='invite-card-note'>
-          <span>YOUR NEXT JOURNEY</span>
-          <span aria-hidden='true'>함께라서 더 좋은 여행</span>
-        </div>
+        {children}
+        {expiresAt && (
+          <p className='invite-expiry'>
+            이 초대 링크는{' '}
+            <time dateTime={expiresAt}>{formatYYYYMMDD(expiresAt)}</time>까지
+            유효해요.
+          </p>
+        )}
       </div>
-      {expiresAt && (
-        <p className='invite-expiry'>
-          이 초대 링크는{' '}
-          <time dateTime={expiresAt}>{formatYYYYMMDD(expiresAt)}</time>까지
-          유효해요.
-        </p>
-      )}
     </article>
   );
 }

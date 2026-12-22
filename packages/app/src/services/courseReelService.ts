@@ -3,6 +3,7 @@
  * @description Course-day reel location keys, storyboard, explicit photo picking and on-device MP4 export lifecycle.
  */
 import type { ItineraryDay, ItineraryStop } from '@yeolo/common';
+import { Image } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import { APP_CONFIG } from '../constants/config';
@@ -30,12 +31,6 @@ export interface ReelMapSnapshot {
   uri: string;
   points: ReelPoint[];
 }
-export interface ReelMapCoordinate {
-  latitude: number;
-  longitude: number;
-  label: string;
-}
-type ReelLocation = Pick<ReelMapCoordinate, 'latitude' | 'longitude'>;
 export interface ReelDayEdits {
   deleted?: readonly string[];
 }
@@ -68,7 +63,6 @@ export interface ReelPlan {
 }
 interface ReelNativeModule {
   rendererVersion?: number;
-  captureMapAsync(tag: number, coordinates: string): Promise<ReelMapSnapshot>;
   generateAsync(json: string, jobId: string): Promise<string>;
   cancel(): void;
   deleteAsync(uri: string): Promise<void>;
@@ -98,32 +92,7 @@ export async function pickReelPhoto(): Promise<string | null> {
   return result.canceled ? null : result.assets?.[0]?.uri || null;
 }
 
-export function reelMapCoordinates(day: ItineraryDay): ReelMapCoordinate[] {
-  const stops = [...day.stops].sort((a, b) => a.sequence - b.sequence);
-  return stops
-    .filter(({ place }) => isValidReelLocation(place))
-    .map(({ place, sequence }) => ({
-      latitude: place.latitude,
-      longitude: place.longitude,
-      label: String(sequence),
-    }));
-}
-
-/** Accepts finite coordinates supported by the Google Maps Mercator capture. */
-function isValidReelLocation(
-  location?: Partial<ReelLocation> | null,
-): location is ReelLocation {
-  return (
-    typeof location?.latitude === 'number' &&
-    typeof location.longitude === 'number' &&
-    Number.isFinite(location.latitude) &&
-    Number.isFinite(location.longitude) &&
-    Math.abs(location.latitude) <= 85 &&
-    Math.abs(location.longitude) <= 180
-  );
-}
-
-/** Excludes deleted reel items without mutating the itinerary, coordinates or photo keys. */
+/** A day map has baked-in stops, so a reel with deleted stops must omit it. */
 export function applyReelDayEdits(
   day: ItineraryDay,
   edits: ReelDayEdits,
@@ -131,40 +100,16 @@ export function applyReelDayEdits(
   if (!edits.deleted?.length) return day;
   return {
     ...day,
+    mapImageUrl: null,
     stops: day.stops.filter(
       (stop) => !edits.deleted?.includes(reelStopKey(stop)),
     ),
   };
 }
 
-/** Identifies a map capture by its active date, coordinates and original stop sequences. */
-export function reelMapSignature(day: ItineraryDay): string {
-  return JSON.stringify([
-    day.day,
-    reelPhotoStops(day).map(reelStopKey),
-    reelMapCoordinates(day),
-  ]);
-}
-
-/** Fits the current locations, including a useful close view when only one place remains. */
-export function reelMapRegion(coordinates: readonly ReelLocation[]) {
-  if (!coordinates.length) return undefined;
-  const latitudes = coordinates.map((p) => p.latitude);
-  const longitudes = coordinates.map((p) => p.longitude);
-  const minLat = Math.min(...latitudes),
-    maxLat = Math.max(...latitudes);
-  const minLng = Math.min(...longitudes),
-    maxLng = Math.max(...longitudes);
-  return {
-    latitude: (minLat + maxLat) / 2,
-    longitude: (minLng + maxLng) / 2,
-    latitudeDelta: Math.max(0.008, (maxLat - minLat) * 1.7),
-    longitudeDelta: Math.max(0.008, (maxLng - minLng) * 1.7),
-  };
-}
 /** Returns a local per-day key, preserving stops without a Google place ID by their sequence. */
 export function reelStopKey(stop: ItineraryStop): string {
-  return stop.place.googlePlaceId?.trim() || `stop:${stop.sequence}`;
+  return stop.place.placeId?.trim() || `stop:${stop.sequence}`;
 }
 
 /** Keeps stable photo keys while applying a reel-only display order to unique stops. */
@@ -234,6 +179,28 @@ export function buildReelPlan(
       ];
     })
     .sort((a, b) => Number(a.label) - Number(b.label));
+  // A static map already has its visit numbers. Never pair it with reversed photos.
+  const reordered = selected.some(
+    ({ stop }, index) =>
+      index > 0 && selected[index - 1].stop.sequence > stop.sequence,
+  );
+  const useStaticMap = !!map?.uri && !map.points.length && !reordered;
+  const route: ReelScene[] =
+    map?.uri && (map.points.length || useStaticMap)
+      ? [
+          {
+            kind: 'route',
+            role: 'route',
+            uri: map.uri,
+            title: '',
+            caption: [reelDateLabel(day.date), options.footerLocation?.trim()]
+              .filter(Boolean)
+              .join('\n'),
+            seconds: c.ROUTE_SECONDS,
+            points: layoutReelMapNames(routePoints),
+          },
+        ]
+      : [];
   const photoScene = (
     uri: string,
     sceneTitle: string,
@@ -276,20 +243,10 @@ export function buildReelPlan(
         ),
         role: 'stop',
         number: (photo.placeName ?? stop.place.placeName).trim()
-          ? String(index + 1)
+          ? String(useStaticMap ? stop.sequence : index + 1)
           : undefined,
       })),
-      {
-        kind: 'route',
-        role: 'route',
-        uri: map?.uri || '',
-        title: '',
-        caption: [reelDateLabel(day.date), options.footerLocation?.trim()]
-          .filter(Boolean)
-          .join('\n'),
-        seconds: c.ROUTE_SECONDS,
-        points: layoutReelMapNames(routePoints),
-      },
+      ...route,
     ],
   };
 }
@@ -306,36 +263,40 @@ function reelDateLabel(date: string): string {
   return `${date.replace(/-/g, '. ')}.`;
 }
 
+/** Verify the temporary map before preview and again at export, since the OS can evict it. */
+export async function isReadableReelMap(uri: string): Promise<boolean> {
+  if (!uri.startsWith('file:///')) return false;
+  try {
+    const { width, height } = await Image.getSize(uri);
+    return width > 0 && height > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Encodes real H.264 MP4 and unsubscribes progress listeners on success or failure. */
 export async function generateReel(
   plan: ReelPlan,
   onProgress: (value: number) => void,
 ): Promise<string> {
   const module = nativeModule();
-  if (plan.scenes.some((s) => s.kind === 'route' && !s.uri))
-    throw new Error(UI_STRINGS.REEL.MAP_ERROR);
   if (plan.rendererVersion && module.rendererVersion !== plan.rendererVersion)
     throw new Error(UI_STRINGS.REEL.UNAVAILABLE);
+  const route = plan.scenes.find((scene) => scene.kind === 'route');
+  const exportPlan =
+    route && !(await isReadableReelMap(route.uri))
+      ? { ...plan, scenes: plan.scenes.filter((scene) => scene !== route) }
+      : plan;
   const jobId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const listener = module.addListener('onProgress', (event) => {
     if (event.jobId === jobId && Number.isFinite(event.progress))
       onProgress(Math.max(0, Math.min(1, event.progress)));
   });
   try {
-    return await module.generateAsync(JSON.stringify(plan), jobId);
+    return await module.generateAsync(JSON.stringify(exportPlan), jobId);
   } finally {
     listener.remove();
   }
-}
-
-/** Captures the loaded Google Maps SDK view, preserving attribution and projected route positions. */
-export async function captureReelMap(
-  tag: number,
-  coordinates: ReelMapCoordinate[],
-): Promise<ReelMapSnapshot> {
-  const module = nativeModule();
-  if (!module.captureMapAsync) throw new Error(UI_STRINGS.REEL.UNAVAILABLE);
-  return module.captureMapAsync(tag, JSON.stringify(coordinates));
 }
 
 export function cancelReel(): void {

@@ -79,7 +79,14 @@ it('소개는 도시명·장소 수와 편집한 설명을 쓰고 지도에서 �
 });
 
 it('마지막 지도에는 선택한 여행 날짜만 표시하고 장소 화면에는 날짜를 넣지 않는다', async () => {
-  const plan = buildReelPlan(day, photos, '광화문', '함께 놀기 좋은');
+  const plan = buildReelPlan(
+    day,
+    photos,
+    '광화문',
+    '함께 놀기 좋은',
+    undefined,
+    { uri: 'file:///map.png', points: [] },
+  );
   expect(plan.scenes[0]).toMatchObject({
     title: '광화문 여행 코스 2곳',
     caption: '함께 놀기 좋은',
@@ -92,6 +99,9 @@ it('마지막 지도에는 선택한 여행 날짜만 표시하고 장소 화면
     <ReelPreview plan={{ ...plan, scenes: [plan.scenes.at(-1)!] }} />,
   );
   expect(ui.getByText('2026. 10. 03.')).toBeTruthy();
+  expect(ui.getByTestId('reel-map-background').props.resizeMode).toBe(
+    'contain',
+  );
   expect(
     plan.scenes
       .filter((scene) => scene.role === 'stop')
@@ -107,6 +117,8 @@ it.each(['', 'not-a-date', '2026-02-30'])(
       photos,
       '광화문',
       '함께 놀기 좋은',
+      undefined,
+      { uri: 'file:///map.png', points: [] },
     );
     expect(plan.scenes.at(-1)?.caption).toBe('');
   },
@@ -118,7 +130,7 @@ it('마지막 지도 아래에 날짜와 지정한 여행 지역을 두 줄로 �
     '광화문',
     '함께 놀기 좋은',
     undefined,
-    undefined,
+    { uri: 'file:///map.png', points: [] },
     undefined,
     { footerLocation: '서울, 광화문에서' },
   );

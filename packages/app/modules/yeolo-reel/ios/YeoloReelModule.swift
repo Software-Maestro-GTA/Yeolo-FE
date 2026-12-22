@@ -5,7 +5,6 @@
 import ExpoModulesCore
 import AVKit
 import Photos
-import GoogleMaps
 
 public final class YeoloReelModule: Module {
   private let lock = NSLock()
@@ -18,26 +17,6 @@ public final class YeoloReelModule: Module {
     Events("onProgress")
     Constant("rendererVersion") { 7 }
     Function("cancel") { self.lock.lock(); self.canceled = true; self.lock.unlock() }
-    AsyncFunction("captureMapAsync") { (tag: Int, json: String) -> [String: Any] in
-      guard let view = self.appContext?.findView(withTag: tag, ofType: UIView.self),
-        let map = self.googleMap(in: view), map.bounds.width > 0, map.bounds.height > 0,
-        let coordinates = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else { throw ReelError.invalidFile }
-      // Capture only the SDK map; preserve its Google logo and copyright strip without a crop or gradient.
-      let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
-      let image = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 720), format: format).image { context in
-        context.cgContext.scaleBy(x: 720 / map.bounds.width, y: 720 / map.bounds.height)
-        map.layer.render(in: context.cgContext)
-      }
-      guard let data = image.pngData() else { throw ReelError.invalidPhoto }
-      try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
-      let file = self.directory.appendingPathComponent("map-\(UUID().uuidString).png")
-      try data.write(to: file)
-      let points = coordinates.map { coordinate -> [String: Any] in
-        let position = map.projection.point(for: CLLocationCoordinate2D(latitude: coordinate["latitude"] as? Double ?? 0, longitude: coordinate["longitude"] as? Double ?? 0))
-        return ["x": position.x / map.bounds.width, "y": 0.1 + position.y / map.bounds.height * 720 / 1280, "label": coordinate["label"] as? String ?? ""]
-      }
-      return ["uri": file.absoluteString, "points": points]
-    }.runOnQueue(.main)
     AsyncFunction("generateAsync") { (json: String, jobId: String, promise: Promise) in
       self.lock.lock()
       if self.running { self.lock.unlock(); promise.reject("ERR_REEL_BUSY", "A reel is already being created."); return }
@@ -57,7 +36,7 @@ public final class YeoloReelModule: Module {
         }
       }
     }
-    AsyncFunction("deleteAsync") { (uri: String) in try FileManager.default.removeItem(at: self.ownedFile(uri, allowMap: true)) }
+    AsyncFunction("deleteAsync") { (uri: String) in try FileManager.default.removeItem(at: self.ownedFile(uri)) }
     AsyncFunction("previewAsync") { (uri: String) in
       let player = AVPlayerViewController(); player.player = AVPlayer(url: try self.ownedFile(uri))
       guard let controller = self.appContext?.utilities?.currentViewController() else { throw ReelError.invalidFile }
@@ -96,13 +75,8 @@ public final class YeoloReelModule: Module {
     }
   }
 
-  private func googleMap(in view: UIView) -> GMSMapView? {
-    if let map = view as? GMSMapView { return map }
-    for child in view.subviews { if let map = googleMap(in: child) { return map } }
-    return nil
-  }
-  private func ownedFile(_ uri: String, allowMap: Bool = false) throws -> URL {
-    guard let url = URL(string: uri), url.isFileURL, (url.pathExtension == "mp4" || (allowMap && url.pathExtension == "png" && url.lastPathComponent.hasPrefix("map-"))),
+  private func ownedFile(_ uri: String) throws -> URL {
+    guard let url = URL(string: uri), url.isFileURL, url.pathExtension == "mp4",
       url.resolvingSymlinksInPath().deletingLastPathComponent() == directory.resolvingSymlinksInPath(),
       FileManager.default.fileExists(atPath: url.path) else { throw ReelError.invalidFile }
     return url

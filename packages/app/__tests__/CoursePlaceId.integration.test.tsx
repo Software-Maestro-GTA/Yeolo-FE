@@ -1,6 +1,6 @@
 /**
  * @file CoursePlaceId.integration.test.tsx
- * @description API-COURSE-2의 googlePlaceId 응답이 실제 HTTP 클라이언트를 거쳐 지도 검색·길찾기에 전달되는지 검증합니다.
+ * @description API-COURSE-2의 placeId 및 mapImageUrl 응답이 실제 HTTP 클라이언트를 거쳐 지도 검색·길찾기에 전달되는지 검증합니다.
  * @jest-environment-options {"customExportConditions":["node","node-addons"]}
  */
 import React from 'react';
@@ -10,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { getCourseDetailApi } from '../../common/src/api/course';
 import { ItineraryTimelineItem } from '../src/components/course/ItineraryTimelineItem';
-import { reelCourse, reelStop } from './mocks/reel-fixtures';
+import { reelCourse } from './mocks/reel-fixtures';
 import { renderWithQueryClient as render } from './test-utils';
 
 const server = setupServer();
@@ -22,22 +22,35 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-it('새 코스 응답의 Google ID를 이름이 같은 장소 검색과 다음 장소 길찾기에 사용한다', async () => {
+it('새 코스 응답의 Google ID를 이름이 같은 장소 검색과 도착지 길찾기에 사용한다', async () => {
   const first = {
-    ...reelStop('ChIJ_jean_georges_new_york_fixture', 1),
-    transportToNext: {
-      type: 'unknown' as const,
-      distance: null,
-      minutes: null,
-      memo: null,
+    sequence: 1,
+    stayMinutes: 90,
+    memo: '',
+    reason: '',
+    cost: 0,
+    place: {
+      placeId: 'ChIJ_jean_georges_new_york_fixture',
+      placeName: '장 조르주',
+      category: '식당',
     },
   };
-  first.place.placeName = '장 조르주';
-  const second = reelStop('ChIJ_next_new_york_fixture', 2);
+  const second = {
+    ...first,
+    sequence: 2,
+    place: {
+      placeId: 'ChIJ_next_new_york_fixture',
+      placeName: '다음 장소',
+      category: '카페',
+    },
+  };
+  const mapImageUrl = 'https://maps.test/route.png';
   const course = {
     ...reelCourse,
     itinerary: {
-      days: [{ day: 1, date: '2026-10-25', stops: [first, second] }],
+      days: [
+        { day: 1, date: '2026-10-25', mapImageUrl, stops: [first, second] },
+      ],
     },
   };
   server.use(
@@ -63,24 +76,23 @@ it('새 코스 응답의 Google ID를 이름이 같은 장소 검색과 다음 �
   );
   const [stop, next] = detail.itinerary.days[0].stops;
   expect(stop.place).toHaveProperty(
-    'googlePlaceId',
+    'placeId',
     'ChIJ_jean_georges_new_york_fixture',
   );
-  expect(stop.place).not.toHaveProperty('placeId');
+  expect(detail.itinerary.days[0].mapImageUrl).toBe(mapImageUrl);
 
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
-  const ui = await render(
-    <ItineraryTimelineItem stop={stop} nextPlace={next.place} isLast={false} />,
-  );
+  const ui = await render(<ItineraryTimelineItem stop={stop} />);
   await fireEvent.press(ui.getByTestId('map-link-1'));
   const search = new URL(open.mock.calls[0][0]);
   expect(search.searchParams.get('query')).toBe('장 조르주');
   expect(search.searchParams.get('query_place_id')).toBe(
     'ChIJ_jean_georges_new_york_fixture',
   );
-  await fireEvent.press(
-    ui.getByRole('link', { name: 'Google 지도에서 길찾기' }),
+  await ui.rerender(
+    <ItineraryTimelineItem stop={next} previousPlace={stop.place} />,
   );
+  await fireEvent.press(ui.getByRole('link', { name: /길찾기/ }));
   const directions = new URL(open.mock.calls[1][0]);
   expect(directions.searchParams.get('origin_place_id')).toBe(
     'ChIJ_jean_georges_new_york_fixture',

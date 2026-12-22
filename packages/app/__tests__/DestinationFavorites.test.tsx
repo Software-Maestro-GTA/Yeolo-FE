@@ -246,6 +246,7 @@ describe('DestinationPickerSheet local favorites', () => {
       screen.getByTestId('destination-search'),
       '파리',
     );
+    await fireEvent(screen.getByTestId('destination-search'), 'submitEditing');
     const franceStar = await screen.findByTestId(starId('프랑스', '파리'));
     expect(await screen.findByText('미국 · 파리')).toBeTruthy();
     expect(screen.getByText('프랑스 · 파리')).toBeTruthy();

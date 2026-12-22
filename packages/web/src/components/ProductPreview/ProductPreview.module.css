@@ -1,0 +1,282 @@
+/* UI v3 홈의 390 × 844 화면 비율을 유지하며 기기 폭에 맞춰 함께 축소합니다. */
+.device {
+  position: relative;
+  width: 47%;
+  padding: 1.5%;
+  border-radius: 18% / 8.65%;
+  background: linear-gradient(
+    125deg,
+    #515866,
+    #16191e 17%,
+    #3d424c 40%,
+    #11141c 55%,
+    #333a43 96%
+  );
+  box-shadow:
+    inset 0 0 0 1px #1a212c,
+    inset 0 0 0 3px #ffffff52,
+    0 35px 56px -14px #34557854,
+    0 9px 20px -7px #293d6259;
+  transform: rotate(6deg);
+  container-type: inline-size;
+}
+.screen {
+  --preview-shadow: 0 1cqi 4cqi #0002;
+  --preview-icon: #98a5b5;
+  position: relative;
+  border-radius: 15.8% / 7.3%;
+  overflow: hidden;
+  padding-inline: 5.128%;
+  aspect-ratio: 390/844;
+  background: var(--white);
+  font-size: 4.10256cqi;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.05em;
+  white-space: nowrap;
+}
+.screen::after,
+.status::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #080a0f;
+  border-radius: 100px;
+}
+.status::after {
+  width: 27cqi;
+  height: 7.3cqi;
+  top: 2.6cqi;
+}
+.screen::after {
+  width: 34cqi;
+  height: 1.25cqi;
+  bottom: 1.85cqi;
+}
+.brand,
+.status,
+.screen p,
+.reel,
+.recent,
+.recent span,
+.screen p span {
+  display: flex;
+  align-items: center;
+}
+.brand,
+.reel,
+.recent,
+.screen p {
+  justify-content: space-between;
+}
+.status {
+  font-size: 3.6cqi;
+  height: 11.8cqi;
+  gap: 1cqi;
+  padding-inline: 4.5cqi 2cqi;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.status span {
+  margin-right: auto;
+}
+.status img {
+  height: 5cqi;
+  width: auto;
+}
+.brand {
+  margin-block: 3.1cqi 3.6cqi;
+}
+.brand > img {
+  width: 23.6cqi;
+}
+.brand span {
+  width: 10.25cqi;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--card-border);
+  display: grid;
+  place-items: center;
+}
+.brand span img {
+  width: 5.1cqi;
+}
+.screen p {
+  font-size: 5.13cqi;
+  font-weight: 600;
+  margin-bottom: 4.1cqi;
+}
+.screen p span {
+  color: var(--preview-icon);
+  font-weight: 500;
+  font-size: 4.1cqi;
+}
+.chevron {
+  width: 5cqi;
+  height: 5cqi;
+  object-fit: contain;
+}
+.actions,
+.bookings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5.128cqi;
+  text-align: center;
+}
+.actions > div,
+.reel,
+.recent {
+  border-radius: 4.1cqi;
+  box-shadow: var(--preview-shadow);
+}
+.actions > div {
+  display: grid;
+  align-content: end;
+  position: relative;
+  aspect-ratio: 165/207;
+  background: linear-gradient(var(--primary) 55%, #3399f2);
+  color: var(--white);
+  line-height: 1.5;
+  font-size: 3.85cqi;
+  font-weight: 600;
+  padding-bottom: 4.8cqi;
+}
+.actions > div + div {
+  background: linear-gradient(#263346 55%, #172231);
+}
+.actions span {
+  position: relative;
+}
+.art {
+  position: absolute;
+  inset: 0 0 auto;
+  aspect-ratio: 165/167;
+}
+.art > img {
+  position: absolute;
+  height: auto;
+}
+.phoneShadow {
+  width: 61.4%;
+  left: 28.8%;
+  top: 57%;
+}
+.handset {
+  width: 70.9%;
+  left: 23%;
+  top: 13.5%;
+  transform: rotate(24.55deg);
+}
+.lens {
+  width: 46.8%;
+  left: 51.5%;
+  top: 38.2%;
+  transform: rotate(14.61deg);
+}
+.bubble {
+  width: 35.4%;
+  left: 16.6%;
+  top: 5.5%;
+}
+.smallBubble {
+  width: 30.25%;
+  left: 5.8%;
+  top: 31.4%;
+}
+.art i {
+  position: absolute;
+  height: 1.2%;
+  left: 24%;
+}
+.line1 {
+  width: 11.415%;
+  top: 18.4%;
+}
+.line2 {
+  width: 18.264%;
+  top: 21.8%;
+}
+.art .line3 {
+  left: 12.6%;
+  width: 13.127%;
+  top: 42%;
+}
+.art .line4 {
+  left: 12.6%;
+  width: 7.42%;
+  top: 45.44%;
+}
+.mapShadow {
+  width: 95.15%;
+  left: 3%;
+  top: 57%;
+}
+.map {
+  width: 82.42%;
+  left: 7.88%;
+  top: 18%;
+}
+.pinShadow {
+  width: 8.87%;
+  left: 30.46%;
+  top: 42.74%;
+}
+.pin {
+  width: 39.8%;
+  left: 15.45%;
+  top: 13.77%;
+}
+.reel {
+  padding: 0 4cqi 0 5cqi;
+  height: 12.3cqi;
+  margin-block: 5cqi 7.5cqi;
+}
+.recent {
+  padding: 3.1cqi;
+  margin-bottom: 7.5cqi;
+}
+.recent > img {
+  width: 34.28cqi;
+  border-radius: 3cqi;
+}
+.recent > div {
+  margin-left: 1cqi;
+}
+.recent b {
+  padding-right: 2.3cqi;
+  margin-right: 2.3cqi;
+  border-right: 1px solid var(--card-border);
+  font-weight: 500;
+}
+.recent > div div {
+  color: var(--muted);
+  margin-block: 1.1cqi 2.6cqi;
+}
+.recent span {
+  display: inline-flex;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 3.33cqi;
+  padding: 0.75cqi 1.3cqi;
+  border-radius: 1.1cqi;
+  margin-right: 1.8cqi;
+  gap: 0.6cqi;
+}
+.recent span img {
+  width: 3.5cqi;
+}
+.bookings {
+  grid-template-columns: repeat(3, 1fr);
+}
+.bookings > div > div {
+  display: grid;
+  place-items: center;
+  border-radius: 4cqi;
+  background: var(--surface);
+  height: 20.5cqi;
+  margin-bottom: 2cqi;
+}
+.bookings img {
+  width: 15.38cqi;
+}

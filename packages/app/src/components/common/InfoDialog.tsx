@@ -1,6 +1,6 @@
 /**
  * @file InfoDialog.tsx
- * @description Shared app guidance modal used by reel information and course connection interruption notices.
+ * @description 앱 안내와 선택 가능한 추가 동작을 표시하는 공통 대화상자.
  */
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Typography';
@@ -12,6 +12,8 @@ interface InfoDialogProps {
   message: string;
   closeLabel: string;
   onDismiss: () => void;
+  action?: { label: string; onPress: () => void; disabled?: boolean };
+  error?: string;
   testID?: string;
 }
 
@@ -22,6 +24,8 @@ export function InfoDialog({
   message,
   closeLabel,
   onDismiss,
+  action,
+  error,
   testID = 'info-dialog',
 }: InfoDialogProps) {
   if (!visible) return null;
@@ -44,12 +48,28 @@ export function InfoDialog({
             {title}
           </Text>
           <Text style={styles.body}>{message}</Text>
+          {error && (
+            <Text style={styles.body} accessibilityRole='alert'>
+              {error}
+            </Text>
+          )}
+          {action && (
+            <Pressable
+              accessibilityRole='button'
+              style={styles.close}
+              disabled={action.disabled}
+              onPress={action.onPress}>
+              <Text style={styles.buttonText}>{action.label}</Text>
+            </Pressable>
+          )}
           <Pressable
             testID={`${testID}-close`}
             accessibilityRole='button'
-            style={styles.close}
+            style={[styles.close, action && styles.secondary]}
             onPress={onDismiss}>
-            <Text style={styles.buttonText}>{closeLabel}</Text>
+            <Text style={action ? styles.secondaryText : styles.buttonText}>
+              {closeLabel}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -88,4 +108,6 @@ const styles = StyleSheet.create({
     color: palette.white,
     letterSpacing: -0.6,
   },
+  secondary: { backgroundColor: palette.gray100 },
+  secondaryText: { fontSize: 16, fontWeight: '500', color: palette.deepNavy },
 });

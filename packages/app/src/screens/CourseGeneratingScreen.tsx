@@ -77,6 +77,7 @@ export const CourseGeneratingScreen: React.FC<CourseGeneratingScreenProps> = ({
   const {
     createdCourseId,
     progressStep,
+    progressStage,
     progressMessage,
     error,
     errorReason,
@@ -139,18 +140,18 @@ export const CourseGeneratingScreen: React.FC<CourseGeneratingScreenProps> = ({
     return () => progressAnim.removeListener(listener);
   }, [progressAnim]);
 
-  // Public SSE exposes taste loading and combined course generation only.
-  // Internal place/route validation can repeat and is not forwarded by BE.
+  // AI messages can repeat or arrive after a newer milestone.
   // Only a persisted course ID confirms completion; step/message strings cannot.
+  const stage = progressStage ?? progressStep;
   const step1Status: StepStatus =
-    completed || progressStep === 'GENERATING_COURSE'
+    completed || stage === 'GENERATING_COURSE'
       ? 'completed'
-      : progressStep === 'LOADING_TASTE_PREFERENCE'
+      : stage === 'LOADING_TASTE_PREFERENCE'
         ? 'loading'
         : 'pending';
   const step2Status: StepStatus = completed
     ? 'completed'
-    : progressStep === 'GENERATING_COURSE'
+    : stage === 'GENERATING_COURSE'
       ? 'loading'
       : 'pending';
   const completedStages = completed

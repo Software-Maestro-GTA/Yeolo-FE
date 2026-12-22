@@ -325,4 +325,20 @@ it('updates all three spectra when the MBTI result changes', async () => {
   expect(screen.getByLabelText('계획 방식, 계획 / 즉흥, -50')).toBeTruthy();
   expect(screen.getByLabelText('일정 밀도, 여유 / 촘촘, 50')).toBeTruthy();
   expect(screen.getByLabelText('여행 분위기, 고요 / 활기, 0')).toBeTruthy();
+  // MBTI의 -50, 50, 0은 기존처럼 이동 범위의 25%, 75%, 50%에 놓인다.
+  expect(screen.getByTestId('spectrum-marker-MBTI_PLANNING_STYLE')).toHaveStyle(
+    {
+      left: 36.25,
+    },
+  );
+  expect(
+    screen.getByTestId('spectrum-marker-MBTI_ITINERARY_DENSITY'),
+  ).toHaveStyle({
+    left: 108.75,
+  });
+  expect(
+    screen.getByTestId('spectrum-marker-MBTI_TRAVEL_ATMOSPHERE'),
+  ).toHaveStyle({
+    left: 72.5,
+  });
 });

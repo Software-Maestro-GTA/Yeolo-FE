@@ -1,6 +1,6 @@
 /**
  * @file auth.ts
- * @description Common authentication API services shared across Web and Mobile (API-AUTH-1, API-AUTH-2, API-AUTH-4).
+ * @description Common authentication API services shared across Web and Mobile (API-AUTH-1, API-AUTH-2, API-AUTH-4, API-AUTH-5).
  */
 import { createHttpClient, createPublicHttpClient } from './kyClient';
 import type {
@@ -8,7 +8,6 @@ import type {
   GoogleLoginResponse,
   AppleLoginPayload,
   AppleLoginResponse,
-  LogoutRequest,
   LogoutResponse,
 } from '../types/auth';
 import { ApiError } from './errors';
@@ -25,7 +24,6 @@ export async function loginWithGoogleApi(
   apiUrl: string,
   payload: GoogleLoginPayload,
 ): Promise<GoogleLoginResponse> {
-  logger.info('[AuthAPI] loginWithGoogleApi request:', payload);
   const client = createPublicHttpClient(apiUrl);
   const response = await client.post('api/auth/google', {
     json: payload,
@@ -60,7 +58,6 @@ export async function loginWithAppleApi(
   apiUrl: string,
   payload: AppleLoginPayload,
 ): Promise<AppleLoginResponse> {
-  logger.info('[AuthAPI] loginWithAppleApi request:', payload);
   const client = createPublicHttpClient(apiUrl);
   const response = await client.post('api/auth/apple', {
     json: payload,
@@ -84,41 +81,38 @@ export async function loginWithAppleApi(
   return result;
 }
 
-/**
- * Log out user session and invalidate refresh token (API-AUTH-4).
- *
- * @param apiUrl Base backend URL
- * @param token Optional JWT access token
- * @param payload Optional logout request body with refreshToken
- * @returns Promise resolving to LogoutResponse
- */
-export async function logoutApi(
+/** 현재 세션을 종료합니다. 유효하지 않은 토큰이나 서버 오류는 ApiError로 전달합니다. */
+export function logoutApi(
   apiUrl: string,
-  token?: string,
-  payload?: LogoutRequest,
+  token: string,
 ): Promise<LogoutResponse> {
-  logger.info('[AuthAPI] logoutApi request:', payload);
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+  return endSession(apiUrl, token, 'logout');
+}
 
-  const client = createHttpClient(apiUrl);
-  const response = await client.post('api/auth/logout', {
-    headers,
-    json: payload || {},
+/** 호출한 기기를 포함해 계정의 모든 세션을 종료합니다. 계정과 여행 정보는 유지됩니다. */
+export function logoutAllApi(
+  apiUrl: string,
+  token: string,
+): Promise<LogoutResponse> {
+  return endSession(apiUrl, token, 'logout-all');
+}
+
+async function endSession(
+  apiUrl: string,
+  token: string,
+  action: 'logout' | 'logout-all',
+): Promise<LogoutResponse> {
+  if (!token?.trim()) throw new ApiError(401, '인증이 필요합니다.');
+  const response = await createHttpClient(apiUrl).post('api/auth/' + action, {
+    headers: { Authorization: 'Bearer ' + token },
+    json: {},
   });
-
-  const result = (await response
-    .json()
-    .catch(() => null)) as LogoutResponse | null;
-
-  if (!response.ok || !result || result.status !== 200) {
-    const errorStatus = result?.status || response.status;
-    const errorMessage = result?.message || '인증이 필요합니다.';
-    logger.error(`[AuthAPI] logoutApi error (${errorStatus}):`, errorMessage);
-    throw new ApiError(errorStatus, errorMessage);
+  const result = await response.json<LogoutResponse>().catch(() => null);
+  if (response.status !== 200 || result?.status !== 200) {
+    throw new ApiError(
+      response.ok ? result?.status || 502 : response.status,
+      result?.message || '로그아웃에 실패했습니다.',
+    );
   }
-
   return result;
 }

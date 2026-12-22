@@ -18,13 +18,14 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { TasteProfile } from '@yeolo/common';
+import { getTasteRecord, type TasteProfile } from '@yeolo/common';
 import { OnboardingSvg } from './OnboardingIllustrations';
 import { palette, hexToRgba } from '../../theme/colors';
 import { UI_STRINGS } from '../../constants';
 import { CachedImage } from '../common/CachedImage';
 
 export interface TasteTicketProps {
+  variant: 'photo' | 'mbti';
   intro: string;
   hashtags: string[];
   types: TasteProfile['types'];
@@ -34,13 +35,21 @@ export interface TasteTicketProps {
   testID?: string;
 }
 
-/** Maps a returned score to a marker that remains inside the available track. */
-function Spectrum({ item }: { item: TasteProfile['types'][number] }) {
+/** 사진 점수는 0부터 시작하고 MBTI는 0을 중심으로 양쪽에 표시한다. */
+function Spectrum({
+  item,
+  variant,
+}: {
+  item: TasteProfile['types'][number];
+  variant: TasteTicketProps['variant'];
+}) {
   const [width, setWidth] = useState(160);
-  const position = Math.min(Math.max(item.score ?? 0, -100), 100);
+  const min = variant === 'photo' ? 0 : -100;
+  const position = Math.min(Math.max(item.score ?? 0, min), 100);
+  const fraction = (position - min) / (100 - min);
   const geometry = StyleSheet.create({
     track: { transform: [{ scaleX: width / 160 }] },
-    marker: { left: ((position + 100) / 200) * Math.max(0, width - 15) },
+    marker: { left: fraction * Math.max(0, width - 15) },
   });
   return (
     <View
@@ -58,7 +67,9 @@ function Spectrum({ item }: { item: TasteProfile['types'][number] }) {
           <View style={[styles.trackAsset, geometry.track]}>
             <OnboardingSvg source={SpectrumTrackSvg} />
           </View>
-          <View style={[styles.marker, geometry.marker]}>
+          <View
+            testID={`spectrum-marker-${item.typeCode}`}
+            style={[styles.marker, geometry.marker]}>
             <OnboardingSvg source={SpectrumPointSvg} />
           </View>
         </View>
@@ -68,8 +79,12 @@ function Spectrum({ item }: { item: TasteProfile['types'][number] }) {
   );
 }
 
-/** Composes the confirmed ticket hierarchy: summary, spectra, destination, perforation, and actions. */
+/**
+ * @param props 사진 분석 또는 MBTI 결과와 해당 화면의 동작
+ * @returns 결과 종류에 맞는 눈금과 요약을 표시하는 여행 취향 티켓
+ */
 export function TasteTicket({
+  variant,
   intro,
   hashtags,
   types,
@@ -78,7 +93,7 @@ export function TasteTicket({
   footerStyle,
   testID,
 }: TasteTicketProps) {
-  const photoResult = Boolean(recommendCity);
+  const photoResult = variant === 'photo';
   const designHeight = photoResult ? 678 : 670;
   const [size, setSize] = useState({ width: 350, height: designHeight });
   const perforation = StyleSheet.create({
@@ -121,9 +136,18 @@ export function TasteTicket({
         </Text>
       </View>
       <View style={styles.spectra}>
-        {types.map((item) => (
-          <Spectrum key={item.typeCode} item={item} />
-        ))}
+        {types.map((item) => {
+          const record = photoResult && getTasteRecord(item);
+          if (record) {
+            return (
+              <View key={item.typeCode} style={styles.spectrumItem} accessible>
+                <Text style={styles.spectrumTitle}>{record.label}</Text>
+                <Text style={styles.pole}>{record.value}</Text>
+              </View>
+            );
+          }
+          return <Spectrum key={item.typeCode} item={item} variant={variant} />;
+        })}
       </View>
       {recommendCity && (
         <View style={styles.destination} testID='recommend-city-card'>

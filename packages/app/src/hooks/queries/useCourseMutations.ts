@@ -2,6 +2,7 @@
  * @file useCourseMutations.ts
  * @description Course mutations and GA4 outcomes for accepted generation requests, independent of screen lifecycle.
  */
+import { useContext } from 'react';
 import {
   useMutation,
   useQueryClient,
@@ -11,17 +12,29 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ApiError,
   CourseStreamError,
+  JobStreamTerminalError,
   type CourseCreateRequest,
+  type CourseSummary,
   useCourseStore,
   deleteCourseApi,
   logger,
 } from '@yeolo/common';
 import { APP_CONFIG, UI_STRINGS } from '../../constants';
-import { COURSE_LIST_QUERY_KEY } from './useCourseListQuery';
+import { COURSE_UI } from '../../constants/courseUiStrings';
+import {
+  COURSE_LIST_QUERY_KEY,
+  getCourseDeleteMutationKey,
+  getCourseListQueryKey,
+} from './useCourseListQuery';
+import { getCourseDetailQueryKey } from './useCourseDetailQuery';
+import { AuthContext } from '../../context/AuthContext';
 import { createBackgroundCourseStreamApi } from '../../services/courseBackgroundService';
 import { appAnalyticsTracker } from '../../analytics/firebaseTracker';
 
-function generationFailureReason(error: unknown): string {
+function generationFailureReason(
+  error: unknown,
+  reconnecting: boolean,
+): string {
   if (error instanceof CourseStreamError) return error.reason;
   if (!(error instanceof ApiError)) return 'client_error';
 
@@ -32,7 +45,9 @@ function generationFailureReason(error: unknown): string {
     case 403:
       return 'auth_required';
     case 404:
-      return 'taste_required';
+      return reconnecting && !(error instanceof JobStreamTerminalError)
+        ? 'job_expired'
+        : 'taste_required';
     case 426:
       return 'unsupported_version';
     default:
@@ -46,10 +61,11 @@ const createTrackedCourseStream: typeof createBackgroundCourseStreamApi =
     const track = appAnalyticsTracker.captureEventLogger();
     track('course_generation_start');
 
-    let completed = false;
+    let outcomeReported = false;
+    let reconnecting = false;
     const reportCompletion = () => {
-      if (completed) return;
-      completed = true;
+      if (outcomeReported) return;
+      outcomeReported = true;
       track('course_generation_complete');
     };
 
@@ -60,6 +76,14 @@ const createTrackedCourseStream: typeof createBackgroundCourseStreamApi =
         payload,
         {
           onProgress: callbacks?.onProgress,
+          onReconnect: (job) => {
+            reconnecting = true;
+            // A different POST owns the adopted job's completion or failure.
+            if (job === 'adopted' && !outcomeReported) {
+              outcomeReported = true;
+              track('course_generation_resumed');
+            }
+          },
           onComplete: (event) => {
             reportCompletion();
             callbacks?.onComplete?.(event);
@@ -69,9 +93,9 @@ const createTrackedCourseStream: typeof createBackgroundCourseStreamApi =
       reportCompletion();
       return courseId;
     } catch (error) {
-      if (!completed) {
+      if (!outcomeReported) {
         track('course_generation_failed', {
-          failure_reason: generationFailureReason(error),
+          failure_reason: generationFailureReason(error, reconnecting),
         });
       }
       throw error;
@@ -121,20 +145,67 @@ export function useCourseDeleteMutation({
   const queryClient = useQueryClient();
   const apiUrl = process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
 
+  const auth = useContext(AuthContext);
+  const userId = auth?.user?.userId;
+  const listKey = getCourseListQueryKey(userId);
+
   return useMutation<void, Error, string>({
-    mutationFn: async (courseId: string) => {
-      try {
-        const token = (await AsyncStorage.getItem('accessToken')) || '';
-        await deleteCourseApi(apiUrl, token, courseId);
-      } catch (err: unknown) {
-        logger.error('Failed to delete course:', err);
-        throw err;
-      }
-    },
-    onSuccess: (...args) => {
-      queryClient.invalidateQueries({ queryKey: COURSE_LIST_QUERY_KEY });
-      options?.onSuccess?.(...args);
-    },
     ...options,
+    mutationKey: getCourseDeleteMutationKey(userId),
+    // API-COURSE-4 returns 403 for a course the session cannot delete.
+    meta: { ...options?.meta, preserveSessionOnForbidden: true },
+    mutationFn: async (courseId: string) => {
+      const session = Object.fromEntries(
+        await AsyncStorage.multiGet(['user', 'accessToken']),
+      );
+      if (
+        userId &&
+        (!session.user || JSON.parse(session.user).userId !== userId)
+      ) {
+        throw new Error(COURSE_UI.DELETE_ERROR);
+      }
+      await deleteCourseApi(apiUrl, session.accessToken || '', courseId);
+    },
+    onSuccess: async (...args) => {
+      const [, courseId] = args;
+      // Stop a list fetch started before the successful deletion from restoring the card.
+      await queryClient.cancelQueries({ queryKey: listKey, exact: true });
+      queryClient.setQueryData<CourseSummary[]>(listKey, (courses) =>
+        courses?.filter((course) => course.courseId !== courseId),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: listKey,
+        exact: true,
+        refetchType: 'none',
+      });
+
+      try {
+        const session = Object.fromEntries(
+          await AsyncStorage.multiGet(['user', 'recentCourseId']),
+        );
+        if (
+          userId &&
+          (!session.user || JSON.parse(session.user).userId !== userId)
+        ) {
+          return;
+        }
+        auth?.setRecentCourseId?.((current) =>
+          current === courseId ? null : current,
+        );
+        if (session.recentCourseId === courseId) {
+          await AsyncStorage.removeItem('recentCourseId');
+        }
+      } catch (error) {
+        logger.warn(
+          'Deleted course could not be removed from local recent history',
+          error,
+        );
+      }
+      queryClient.removeQueries({
+        queryKey: getCourseDetailQueryKey(courseId),
+        exact: true,
+      });
+      await options?.onSuccess?.(...args);
+    },
   });
 }

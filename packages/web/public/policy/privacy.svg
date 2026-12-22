@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" fill="none">
+  <defs>
+    <linearGradient id="edge" x2=".65" y2="1">
+      <stop stop-color="#9de9ff"/>
+      <stop offset=".6" stop-color="#3a97f6"/>
+      <stop offset=".88" stop-color="#256bd5"/>
+      <stop offset="1" stop-color="#72bdff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".25" x2=".75" y2="1">
+      <stop stop-color="#ebffff"/>
+      <stop offset=".18" stop-color="#a0e3ff"/>
+      <stop offset=".7" stop-color="#63affc"/>
+      <stop offset="1" stop-color="#419bfd"/>
+    </linearGradient>
+    <linearGradient id="light" x1=".3" x2=".55" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".5" stop-color="#ecffff" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#defaff" stop-opacity=".05"/>
+    </linearGradient>
+    <radialGradient id="shield" cx=".21" cy=".01" r="1.02">
+      <stop stop-color="#92e3ff"/>
+      <stop offset=".54" stop-color="#4baaff"/>
+      <stop offset=".96" stop-color="#2475e6"/>
+      <stop offset="1" stop-color="#439aff"/>
+    </radialGradient>
+    <linearGradient id="lock" x1=".32" x2=".6" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".58" stop-color="#f9fcff"/>
+      <stop offset="1" stop-color="#d1e5ff"/>
+    </linearGradient>
+    <linearGradient id="hole" x2=".5" y2="1">
+      <stop stop-color="#1f60c6"/>
+      <stop offset=".34" stop-color="#3289eb"/>
+      <stop offset="1" stop-color="#61b0fb"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <g transform="translate(-5 0) rotate(9 100 100)">
+    <path d="M107 22C91 22 71 44 38 48Q30 50 30 63C29 127 51 161 99 186Q107 190 115 186C160 161 184 127 183 63Q183 50 174 48C142 44 122 22 107 22" fill="#225eb0" opacity=".23" filter="url(#blur)"/>
+    <path d="M104 15C87 15 67 35 36 40Q23 41 23 55C21 115 42 155 95 185Q104 190 113 185C166 155 187 115 185 55Q185 41 172 40C141 35 121 15 104 15" fill="url(#edge)"/>
+    <path d="M98 10C81 10 61 30 30 35Q17 36 17 50C15 110 36 150 89 180Q98 185 107 180C160 150 181 110 179 50Q179 36 166 35C135 30 115 10 98 10" fill="url(#rim)" stroke="url(#light)" stroke-width="2"/>
+    <path d="M98 23C85 23 67 40 38 45Q29 47 29 56C30 108 44 138 91 166Q98 170 105 166C152 138 166 108 167 56Q167 47 158 45C129 40 111 23 98 23" fill="url(#shield)" stroke="#b2eaff" stroke-opacity=".8" stroke-width="1.5"/>
+    <path d="M98 24C85 24 67 41 38 46Q29 48 30 56C31 108 45 137 91 165Q95 167 98 167Z" fill="url(#light)" opacity=".21"/>
+    <g filter="url(#blur)" fill="#1952b5" opacity=".5">
+      <rect x="64" y="90" width="76" height="53" rx="15"/>
+      <path d="M80 90V76a22 22 0 0 1 44 0v14" stroke="#1952b5" stroke-width="14" fill="none"/>
+    </g>
+    <path d="M79 93V76a21 21 0 0 1 42 0v17" stroke="#acccf7" stroke-width="14"/>
+    <path d="M77 90V74a21 21 0 0 1 42 0v16" stroke="url(#lock)" stroke-width="13"/>
+    <rect x="62" y="85" width="76" height="55" rx="15" fill="#a2c7f8"/>
+    <rect x="59.5" y="81" width="76" height="55" rx="15" fill="url(#lock)" stroke="url(#light)" stroke-width="2"/>
+    <path d="M93 111a9 9 0 1 1 9 0l1 8q0 3-3 3h-5q-3 0-3-3z" fill="url(#hole)" stroke="#fff" stroke-width="1.2"/>
+  </g>
+</svg>

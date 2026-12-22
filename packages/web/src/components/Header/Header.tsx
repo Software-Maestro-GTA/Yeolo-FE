@@ -6,19 +6,62 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { MenuIcon, CloseIcon, ArrowRightIcon } from '@/components/Icons';
+import { MenuIcon, CloseIcon } from '@/components/Icons';
+import { useSessionPreview } from '@/components/Planner/SessionProvider';
 
 export interface HeaderProps {
   className?: string;
+  active?: 'home' | 'library' | 'taste' | 'about' | 'booking';
+  onAccount?: () => void;
+  signedIn?: boolean;
+  sessionFailed?: boolean;
+  accountPending?: boolean;
+  onHome?: () => void;
+  onLibrary?: () => void;
 }
-const menuItems = [
-  { label: '주요 기능', href: '/#features' },
-  { label: '이용 방법', href: '/#how-it-works' },
-  { label: '여행의 발견', href: '/#destinations' },
-];
 
-/** 모든 화면의 첫 영역에서 앱 다운로드와 주요 섹션 탐색을 제공합니다. */
-export function Header({ className = '' }: HeaderProps) {
+// 라우트 준비 중에도 이전 화면에서 이미 확인한 계정 표시를 유지합니다.
+function AccountPreview() {
+  const signedIn = useSessionPreview();
+  return signedIn === undefined ? (
+    <span
+      role='status'
+      aria-label='로그인 확인 중'
+      className='header-account header-account-pending motion-safe:animate-pulse'
+    />
+  ) : (
+    <span className='header-account'>{signedIn ? '내 계정' : '로그인'}</span>
+  );
+}
+
+/** 코스, 앱 소개와 계정 메뉴를 데스크톱과 모바일에서 함께 사용합니다. */
+export function Header({
+  className = '',
+  active,
+  onAccount,
+  signedIn,
+  sessionFailed,
+  accountPending,
+  onHome,
+  onLibrary,
+}: HeaderProps) {
+  const menuItems = [
+    {
+      label: '코스 만들기',
+      href: '/',
+      current: active === 'home',
+      action: onHome,
+    },
+    {
+      label: '내 코스',
+      href: '/#my-courses',
+      current: active === 'library',
+      action: onLibrary,
+    },
+    { label: '내 취향', href: '/taste', current: active === 'taste' },
+    { label: '여행 예약', href: '/booking', current: active === 'booking' },
+    { label: '여로 소개', href: '/about', current: active === 'about' },
+  ];
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -33,10 +76,40 @@ export function Header({ className = '' }: HeaderProps) {
     return () => document.removeEventListener('keydown', closeOnEscape);
   }, [isMobileMenuOpen]);
 
+  // 안내 문서와 초대장에서는 다른 메뉴의 화면을 미리 내려받지 않습니다.
+  const prefetch = active ? null : false;
+  const links = menuItems.map(({ label, href, current, action }) => (
+    <Link
+      key={href}
+      href={href}
+      // 검색 조건을 포함하지 않는 공용 예약 진입점만 전체 경로를 미리 읽습니다.
+      prefetch={active && href === '/booking' && !current ? true : prefetch}
+      aria-current={current ? 'page' : undefined}
+      onNavigate={(event) => {
+        setIsMobileMenuOpen(false);
+        if (action) {
+          event.preventDefault();
+          action();
+        }
+      }}>
+      {label}
+    </Link>
+  ));
   return (
     <header className={`site-header ${className}`}>
       <div className='site-container header-inner'>
-        <Link href='/' aria-label='여로 홈페이지' className='brand-link'>
+        <Link
+          href='/'
+          prefetch={prefetch}
+          aria-label='여로 홈페이지'
+          className='brand-link'
+          onNavigate={(event) => {
+            setIsMobileMenuOpen(false);
+            if (onHome) {
+              event.preventDefault();
+              onHome();
+            }
+          }}>
           <Image
             src='/branding/yeolo-logo.svg'
             alt='여로 (Yeolo)'
@@ -47,17 +120,56 @@ export function Header({ className = '' }: HeaderProps) {
           />
         </Link>
         <nav aria-label='주요 메뉴' className='desktop-nav'>
-          {menuItems.map((item) => (
-            <Link key={item.href} href={item.href}>
-              {item.label}
-            </Link>
-          ))}
+          {links}
         </nav>
         <div className='header-actions'>
-          <Link href='/download' className='header-download'>
+          <Link
+            href='/download'
+            className='header-download'
+            prefetch={prefetch}>
+            <svg
+              viewBox='0 0 24 24'
+              width='18'
+              height='18'
+              fill='none'
+              stroke='currentColor'
+              strokeWidth='1.8'
+              aria-hidden='true'>
+              <rect x='5.5' y='2' width='13' height='20' rx='3' />
+              <path strokeLinecap='round' d='M11 18.5h2' />
+            </svg>
             앱 다운로드
-            <ArrowRightIcon size={16} aria-hidden='true' />
           </Link>
+          {accountPending ||
+          (onAccount && signedIn === undefined && !sessionFailed) ? (
+            <AccountPreview />
+          ) : (
+            onAccount && (
+              <button
+                type='button'
+                className='header-account'
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  onAccount();
+                }}>
+                <svg
+                  viewBox='0 0 24 24'
+                  width='18'
+                  height='18'
+                  fill='none'
+                  stroke='currentColor'
+                  strokeWidth='1.8'
+                  aria-hidden='true'>
+                  <circle cx='12' cy='7.5' r='4' />
+                  <path
+                    strokeLinecap='round'
+                    d='M4.5 21v-2a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v2'
+                  />
+                </svg>
+                {sessionFailed ? '계정 확인' : signedIn ? '내 계정' : '로그인'}
+              </button>
+            )
+          )}
           <button
             ref={toggleRef}
             type='button'
@@ -76,14 +188,7 @@ export function Header({ className = '' }: HeaderProps) {
       </div>
       {isMobileMenuOpen && (
         <nav id='mobile-menu' aria-label='모바일 메뉴' className='mobile-nav'>
-          {menuItems.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => setIsMobileMenuOpen(false)}>
-              {item.label}
-            </Link>
-          ))}
+          {links}
         </nav>
       )}
     </header>

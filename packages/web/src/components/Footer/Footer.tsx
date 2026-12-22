@@ -31,7 +31,11 @@ export function Footer({ className = '' }: FooterProps) {
       <div className='site-container'>
         <div className='footer-top'>
           <div className='footer-brand'>
-            <Link href='/' aria-label='여로 홈페이지' className='brand-link'>
+            <Link
+              href='/'
+              aria-label='여로 홈페이지'
+              className='brand-link'
+              prefetch={false}>
               <Image
                 src='/branding/yeolo-logo.svg'
                 alt='여로 (Yeolo)'

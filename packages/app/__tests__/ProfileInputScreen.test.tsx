@@ -3,7 +3,9 @@
  * @description Unit and integration tests for ProfileInputScreen component matching Figma UI specifications and API-USER-1.
  */
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Text } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { launchImageLibraryAsync } from 'expo-image-picker';
 import { fireEvent, waitFor, act } from '@testing-library/react-native';
 import * as commonApi from '@yeolo/common';
 import { renderWithQueryClient as render } from './test-utils';
@@ -12,7 +14,7 @@ import {
   validateNickname,
 } from '../src/screens/ProfileInputScreen';
 import { UI_STRINGS } from '../src/constants';
-import { AuthContext } from '../src/context/AuthContext';
+import { AuthContext, AuthProvider } from '../src/context/AuthContext';
 
 const savedProfile = {
   status: 200,
@@ -263,6 +265,95 @@ describe('ProfileInputScreen (TSK-61 / #64: 프로필 설정 화면)', () => {
     });
     expect(Alert.alert).not.toHaveBeenCalled();
   });
+
+  it.each(['success', 'failure'] as const)(
+    '요청 중에는 공유 프로필에 새 사진을 표시하고 %s 응답 후 정리한다',
+    async (outcome) => {
+      const previousUrl = 'https://example.com/confirmed.jpg';
+      const selectedUri = 'file:///photo-picker/new.jpg';
+      const serverUrl = 'https://example.com/uploaded.jpg';
+      const originalUser = {
+        ...savedProfile.data.user,
+        profileImageUrl: previousUrl,
+      };
+      await AsyncStorage.multiSet([
+        ['user', JSON.stringify(originalUser)],
+        ['accessToken', 'mock-profile-token'],
+      ]);
+      jest.mocked(launchImageLibraryAsync).mockResolvedValueOnce({
+        canceled: false,
+        assets: [{ uri: selectedUri, width: 300, height: 300 }],
+      });
+      let finish!: () => void;
+      const save = jest
+        .spyOn(commonApi, 'updateUserProfileApi')
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              finish = () => {
+                if (outcome === 'success') {
+                  resolve({
+                    ...savedProfile,
+                    data: {
+                      user: { ...originalUser, profileImageUrl: serverUrl },
+                    },
+                  });
+                } else {
+                  reject(new Error('upload failed'));
+                }
+              };
+            }),
+        );
+      const SharedAvatar = () => (
+        <Text>{React.useContext(AuthContext)?.user?.profileImageUrl}</Text>
+      );
+
+      try {
+        const ui = await render(
+          <AuthProvider>
+            <SharedAvatar />
+            <ProfileInputScreen />
+          </AuthProvider>,
+        );
+        await ui.findByText(previousUrl);
+        await fireEvent.press(ui.getByTestId('btn-avatar-picker'));
+        await fireEvent.press(ui.getByTestId('btn-select-gallery'));
+        const savePress = fireEvent.press(
+          ui.getByTestId('btn-save-profile-input'),
+        );
+        await waitFor(() =>
+          expect(save).toHaveBeenCalledWith(
+            expect.any(String),
+            'mock-profile-token',
+            expect.objectContaining({ profileImage: selectedUri }),
+          ),
+        );
+        expect(await ui.findByText(selectedUri)).toBeTruthy();
+        expect(
+          JSON.parse((await AsyncStorage.getItem('user'))!).profileImageUrl,
+        ).toBe(previousUrl);
+
+        await act(async () => {
+          finish();
+          await savePress;
+        });
+        const finalUrl = outcome === 'success' ? serverUrl : previousUrl;
+        expect(await ui.findByText(finalUrl)).toBeTruthy();
+        expect(ui.queryByText(selectedUri)).toBeNull();
+        expect(
+          JSON.parse((await AsyncStorage.getItem('user'))!).profileImageUrl,
+        ).toBe(finalUrl);
+        if (outcome === 'failure') {
+          expect(Alert.alert).toHaveBeenCalledWith(
+            UI_STRINGS.PROFILE_INPUT.ERROR_TITLE,
+            'upload failed',
+          );
+        }
+      } finally {
+        await AsyncStorage.multiRemove(['user', 'accessToken']);
+      }
+    },
+  );
 
   it('아바타 피커 클릭 시 프로필 사진 변경 바텀 시트 모달이 떠야 한다', async () => {
     const { findByTestId } = await render(<ProfileInputScreen />);

@@ -14,12 +14,6 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import android.view.View
-import android.view.ViewGroup
-import android.graphics.Bitmap
-import com.google.android.gms.maps.MapView
-import com.google.android.gms.maps.model.LatLng
-import org.json.JSONArray
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -43,34 +37,6 @@ class YeoloReelModule : Module() {
     Events("onProgress")
     Constant("rendererVersion") { 7 }
     Function("cancel") { canceled.set(true) }
-    AsyncFunction("captureMapAsync") { tag: Int, json: String, promise: Promise ->
-      val view = requireNotNull(appContext.findView<View>(tag))
-      val mapView = requireNotNull(findGoogleMap(view))
-      val coordinates = JSONArray(json)
-      val done = AtomicBoolean(false)
-      val handler = Handler(Looper.getMainLooper())
-      val timeout = Runnable { if (done.compareAndSet(false, true)) promise.reject("ERR_REEL_MAP", "Could not capture the map.", null) }
-      handler.postDelayed(timeout, 15000)
-      mapView.getMapAsync { map ->
-        if (!done.get()) map.snapshot { bitmap ->
-          if (!done.compareAndSet(false, true)) { bitmap?.recycle(); return@snapshot }
-          handler.removeCallbacks(timeout)
-          val file = File(directory, "map-${UUID.randomUUID()}.png")
-          try {
-            requireNotNull(bitmap)
-            require(mapView.width > 0 && mapView.height > 0)
-            val points = (0 until coordinates.length()).map { i ->
-              val p = coordinates.getJSONObject(i)
-              val point = map.projection.toScreenLocation(LatLng(p.getDouble("latitude"), p.getDouble("longitude")))
-              mapOf("x" to point.x.toDouble()/mapView.width, "y" to .1 + point.y.toDouble()/mapView.height*720/1280, "label" to p.getString("label"))
-            }
-            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            promise.resolve(mapOf("uri" to Uri.fromFile(file).toString(), "points" to points))
-          } catch (e: Throwable) { file.delete(); promise.reject("ERR_REEL_MAP", "Could not capture the map.", e) }
-          finally { bitmap?.recycle() }
-        }
-      }
-    }.runOnQueue(Queues.MAIN)
     AsyncFunction("generateAsync") { json: String, jobId: String ->
       check(running.compareAndSet(false, true)) { "A reel is already being created." }
       canceled.set(false)
@@ -82,7 +48,7 @@ class YeoloReelModule : Module() {
       } catch (e: Throwable) { file.delete(); throw e }
       finally { running.set(false) }
     }
-    AsyncFunction("deleteAsync") { uri: String -> ownedFile(uri, allowMap = true).delete(); Unit }
+    AsyncFunction("deleteAsync") { uri: String -> ownedFile(uri).delete(); Unit }
     AsyncFunction("previewAsync") { uri: String ->
       val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(contentUri(ownedFile(uri)), "video/mp4")
@@ -156,15 +122,10 @@ class YeoloReelModule : Module() {
       }
     }
   }
-  private fun findGoogleMap(view: View): MapView? {
-    if (view is MapView) return view
-    if (view is ViewGroup) for (i in 0 until view.childCount) findGoogleMap(view.getChildAt(i))?.let { return it }
-    return null
-  }
-  private fun ownedFile(value: String, allowMap: Boolean = false): File {
+  private fun ownedFile(value: String): File {
     val uri = Uri.parse(value); require(uri.scheme == "file")
     val file = File(requireNotNull(uri.path)).canonicalFile
-    require(file.parentFile == directory.canonicalFile && (file.extension == "mp4" || (allowMap && file.extension == "png" && file.name.startsWith("map-"))) && file.exists())
+    require(file.parentFile == directory.canonicalFile && file.extension == "mp4" && file.exists())
     return file
   }
   private fun contentUri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.yeoloreel.files", file)

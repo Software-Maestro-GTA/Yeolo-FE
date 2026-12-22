@@ -74,6 +74,7 @@ export function MBTIResultScreen({
           {mbti} {UI_STRINGS.MBTI_RESULT.TITLE}
         </Text>
         <TasteTicket
+          variant='mbti'
           intro={profile.summary}
           hashtags={profile.tags.split(/\s+/)}
           types={types}

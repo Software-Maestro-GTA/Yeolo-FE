@@ -8,7 +8,6 @@ import React, {
   useState,
   useMemo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -23,9 +22,8 @@ import {
   Animated,
   Easing,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { logger, type CourseSummary } from '@yeolo/common';
+import type { CourseSummary } from '@yeolo/common';
 import { CourseDeleteModal } from '../components/course/CourseDeleteModal';
 import { CourseCard } from '../components/course/CourseCard';
 import { FigmaAsset } from '../components/common/FigmaAsset';
@@ -35,7 +33,6 @@ import { palette } from '../theme/colors';
 import { UI_STRINGS } from '../constants';
 import { COURSE_UI } from '../constants/courseUiStrings';
 import { useGA4ScreenTracking, useGA4ButtonClick } from '../hooks';
-import { AuthContext } from '../context/AuthContext';
 
 export interface CourseListScreenProps {
   onBack?: () => void;
@@ -44,7 +41,7 @@ export interface CourseListScreenProps {
   onDeleted?: (courseId: string) => void;
 }
 
-/** Deletes only after confirmation and clears a matching recent-course reference only on API success. */
+/** Closes the confirmation on submit and restores it when deletion fails. */
 export function CourseListScreen({
   onBack,
   onSelectCourse,
@@ -57,7 +54,6 @@ export function CourseListScreen({
     list: { paddingBottom: insets.bottom + 16 },
   });
   const { trackButtonClick } = useGA4ButtonClick();
-  const auth = useContext(AuthContext);
   const [editing, setEditing] = useState(false);
   const [deleteActionsVisible, setDeleteActionsVisible] = useState(false);
   const editOffset = useRef(new Animated.Value(0)).current;
@@ -129,7 +125,6 @@ export function CourseListScreen({
   const [courseToDelete, setCourseToDelete] = useState<CourseSummary | null>(
     null,
   );
-  const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const {
     data: courses = [],
@@ -137,11 +132,11 @@ export function CourseListScreen({
     error,
     refetch,
   } = useCourseListQuery();
-  const deleteCourseMutation = useCourseDeleteMutation();
-  const visibleCourses = useMemo(
-    () => courses.filter((course) => !deletedIds.includes(course.courseId)),
-    [courses, deletedIds],
-  );
+  const deleteCourseMutation = useCourseDeleteMutation({
+    options: {
+      onSuccess: (_data, courseId) => onDeleted?.(courseId),
+    },
+  });
 
   const openDelete = useCallback(
     (course: CourseSummary) => {
@@ -155,28 +150,15 @@ export function CourseListScreen({
 
   const handleConfirmDelete = () => {
     if (!courseToDelete || deleteCourseMutation.isPending) return;
-    const courseId = courseToDelete.courseId;
+    const course = courseToDelete;
     trackButtonClick('btn_confirm_delete_course', 'Confirm Delete Course');
     setDeleteError(null);
-    deleteCourseMutation.mutate(courseId, {
-      onSuccess: async () => {
-        setDeletedIds((ids) => [...ids, courseId]);
-        setCourseToDelete(null);
-        if (auth?.recentCourseId === courseId) auth.setRecentCourseId?.(null);
-        try {
-          if ((await AsyncStorage.getItem('recentCourseId')) === courseId) {
-            await AsyncStorage.removeItem('recentCourseId');
-          }
-        } catch (storageError) {
-          logger.warn(
-            'Deleted course could not be removed from local recent history',
-            storageError,
-          );
-        }
-        onDeleted?.(courseId);
+    setCourseToDelete(null);
+    deleteCourseMutation.mutate(course.courseId, {
+      onError: (failure) => {
+        setCourseToDelete(course);
+        setDeleteError(failure.message || COURSE_UI.DELETE_ERROR);
       },
-      onError: (failure) =>
-        setDeleteError(failure.message || COURSE_UI.DELETE_ERROR),
     });
   };
 
@@ -238,7 +220,7 @@ export function CourseListScreen({
         <Text style={styles.title}>{COURSE_UI.LIST_TITLE}</Text>
         <View style={styles.backButton} />
       </View>
-      {visibleCourses.length > 0 && (
+      {courses.length > 0 && (
         <View style={styles.toolbar}>
           <Pressable
             testID='toggle-course-edit'
@@ -253,7 +235,7 @@ export function CourseListScreen({
         </View>
       )}
       <FlatList
-        data={visibleCourses}
+        data={courses}
         extraData={{ editing, deleteActionsVisible }}
         keyExtractor={(item) => item.courseId}
         contentContainerStyle={[styles.list, safeAreaStyles.list]}
@@ -274,7 +256,7 @@ export function CourseListScreen({
                   testID={`delete-course-${item.courseId}`}
                   accessibilityRole='button'
                   accessibilityLabel={`${item.title} ${COURSE_UI.DELETE}`}
-                  disabled={!editing}
+                  disabled={!editing || deleteCourseMutation.isPending}
                   style={styles.deleteButton}
                   onPress={() => openDelete(item)}>
                   <FigmaAsset source={DeleteSvg} width={13.5} height={14.5} />

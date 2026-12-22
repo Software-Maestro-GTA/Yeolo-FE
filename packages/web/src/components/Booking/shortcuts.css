@@ -1,0 +1,96 @@
+.home-booking-links,
+.course-booking-links {
+  display: grid;
+  gap: 10px;
+}
+.booking-shortcut {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 16px;
+  overflow: hidden;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+}
+.booking-shortcut img {
+  transition: transform 0.24s ease-out;
+}
+.booking-shortcut:is(:hover, :focus-visible) img {
+  transform: scale(1.06);
+}
+.home-booking-links {
+  margin-top: 24px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.home-booking-links .booking-shortcut {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 2px 14px;
+  background: var(--bg-soft);
+  font-size: clamp(13px, 3.6vw, 16px);
+}
+.home-booking-links img {
+  width: 56px;
+  height: auto;
+}
+.home-booking-links svg {
+  display: none;
+}
+@media (min-width: 700px) {
+  .home-booking-links {
+    gap: 20px;
+  }
+  .home-booking-links .booking-shortcut {
+    flex-direction: row;
+    gap: 12px;
+    padding: 10px clamp(14px, 2vw, 26px);
+    font-size: clamp(16px, 1.6vw, 20px);
+    border-radius: 20px;
+  }
+  .home-booking-links img {
+    width: clamp(55px, 6vw, 80px);
+  }
+  .home-booking-links svg {
+    display: block;
+    margin-left: auto;
+    color: var(--blue-ink);
+  }
+}
+.course-booking-links {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.course-booking-links .booking-shortcut {
+  min-height: 106px;
+  align-items: end;
+  padding: 14px;
+  background: var(--navy);
+  color: var(--white);
+}
+.course-booking-links img {
+  object-fit: cover;
+}
+.course-booking-links .booking-shortcut::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 20%, rgb(8 23 43 / 80%));
+}
+.course-booking-links .booking-shortcut:last-child {
+  grid-column: 1 / -1;
+  min-height: 76px;
+  align-items: center;
+}
+.course-booking-links .booking-shortcut:last-child::after {
+  background: linear-gradient(
+    90deg,
+    rgb(8 23 43 / 78%),
+    transparent 76%,
+    rgb(8 23 43 / 52%)
+  );
+}
+.course-booking-links :is(span, svg) {
+  z-index: 1;
+  line-height: 1.25;
+}

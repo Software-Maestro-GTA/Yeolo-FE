@@ -1,6 +1,6 @@
 /**
  * @file AuthContext.tsx
- * @description Authentication, session restoration, private query cleanup and confirmed GA4 auth milestones.
+ * @description Session restoration, scoped logout, expiry, private query cleanup and GA4 auth milestones.
  */
 import React, {
   createContext,
@@ -12,31 +12,41 @@ import React, {
   useCallback,
   useMemo,
 } from 'react';
+import { Alert, AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutationState, useQueryClient } from '@tanstack/react-query';
 import {
   type User,
+  type UpdateUserProfilePayload,
+  ApiError,
   analyticsService,
   logger,
   setTokenGetter,
   setTokenSetter,
   setUnauthorizedHandler,
-  refreshTokenApi,
+  refreshSession,
 } from '@yeolo/common';
 import {
   initializeGoogleSignin,
   signOutGoogle,
   onUnauthorized,
   notifyUnauthorized,
+  checkStoredSession,
   clearLocalSession,
-} from '../services';
-import { APP_CONFIG } from '../constants';
+  SESSION_STORAGE_KEYS,
+} from '../services/authService';
+import { APP_CONFIG, UI_STRINGS } from '../constants';
+import {
+  registerCoursePushDevice,
+  revokeCoursePushDevice,
+} from '../services/courseCompletionPush';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 
 import {
   useGoogleLoginMutation,
   useAppleLoginMutation,
   useLogoutMutation,
+  type LogoutScope,
 } from '../hooks/queries/useAuthMutations';
 
 type OnboardingMethod = 'photo' | 'mbti';
@@ -47,7 +57,7 @@ export interface AuthContextType {
   isLoading: boolean;
   recentCourseId?: string | null;
   hasCompletedOnboarding?: boolean | null;
-  setRecentCourseId?: (id: string | null) => void;
+  setRecentCourseId?: React.Dispatch<React.SetStateAction<string | null>>;
   setHasCompletedOnboarding?: (
     completed: boolean,
     method?: OnboardingMethod,
@@ -67,18 +77,11 @@ export interface AuthContextType {
     doOnboarding: boolean;
     recentCourseId?: string | null;
   }>;
-  logout: () => void;
+  /** Defaults to this device. All-device logout requires server confirmation. */
+  logout: (scope?: LogoutScope) => Promise<void>;
   resetAuthState?: () => Promise<void>;
-  updateUser?: (updatedFields: Partial<User>) => void;
+  updateUser?: (updatedFields: Partial<User>, expectedUserId?: string) => void;
 }
-
-const SESSION_STORAGE_KEYS = [
-  'accessToken',
-  'refreshToken',
-  'user',
-  'recentCourseId',
-  'hasCompletedOnboarding',
-];
 
 // These endpoints return the same public data regardless of the signed-in user.
 const PUBLIC_QUERY_KEYS = new Set([
@@ -87,6 +90,14 @@ const PUBLIC_QUERY_KEYS = new Set([
   'destination-search',
   'shareLinkDetail',
 ]);
+
+const PROFILE_UPDATE_MUTATION_KEY = ['update-user-profile'] as const;
+
+/** Scopes a pending profile save to the account that submitted it. */
+export const getProfileUpdateMutationKey = (userId?: string) => [
+  ...PROFILE_UPDATE_MUTATION_KEY,
+  userId,
+];
 
 export const AuthContext = createContext<AuthContextType | undefined>(
   undefined,
@@ -111,6 +122,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     boolean | null
   >(null);
   const onboardingStatus = useRef<boolean | null>(null);
+  const sessionRevision = useRef(0);
   const analyticsUserId = useRef<string | null | undefined>(undefined);
   const pendingTutorialCompletion = useRef<{
     userId: string;
@@ -136,11 +148,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     syncAnalyticsUserId(user?.userId);
   }, [syncAnalyticsUserId, user?.userId]);
 
+  const pushUserId = isAuthenticated ? user?.userId : undefined;
+  useEffect(() => {
+    if (pushUserId) return registerCoursePushDevice(pushUserId);
+  }, [pushUserId]);
+
   const setOnboardingStatus = useCallback((status: boolean | null) => {
     onboardingStatus.current = status;
     if (status !== true) pendingTutorialCompletion.current = null;
     setHasCompletedOnboardingState(status);
   }, []);
+
+  const endLocalSession = useCallback(() => {
+    sessionRevision.current++;
+    revokeCoursePushDevice();
+    clearPrivateQueries();
+    setIsAuthenticated(false);
+    setUser(null);
+    setRecentCourseId(null);
+    setOnboardingStatus(null);
+  }, [clearPrivateQueries, setOnboardingStatus]);
 
   const setHasCompletedOnboarding = useCallback(
     async (completed: boolean, method?: OnboardingMethod) => {
@@ -187,19 +214,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
       ]);
     });
 
-    setUnauthorizedHandler(async () => {
-      await notifyUnauthorized();
-    });
+    setUnauthorizedHandler(notifyUnauthorized);
 
     const unsubscribe = onUnauthorized(() => {
-      clearPrivateQueries();
-      logger.info(
-        '[AuthContext] Received 401 Unauthorized event. Resetting auth state...',
-      );
-      setIsAuthenticated(false);
-      setUser(null);
-      setRecentCourseId(null);
-      setOnboardingStatus(null);
+      endLocalSession();
+      void signOutGoogle();
+      Alert.alert(UI_STRINGS.AUTH.SESSION_EXPIRED, UI_STRINGS.AUTH.LOGIN_AGAIN);
     });
 
     const webClientId = process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID;
@@ -207,6 +227,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     initializeGoogleSignin(webClientId, iosClientId);
 
     const restoreSession = async () => {
+      const revision = sessionRevision.current;
       logger.info('[AuthContext] Restoring and validating session...');
       const apiUrl =
         process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
@@ -220,6 +241,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
         } = Object.fromEntries(
           await AsyncStorage.multiGet(SESSION_STORAGE_KEYS),
         );
+        if (revision !== sessionRevision.current) return;
 
         if (savedRecentCourseId) {
           setRecentCourseId(savedRecentCourseId);
@@ -231,11 +253,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
 
         if (token && refreshToken) {
           try {
-            const newTokens = await refreshTokenApi(apiUrl, refreshToken);
-            await AsyncStorage.multiSet([
-              ['accessToken', newTokens.data.accessToken],
-              ['refreshToken', newTokens.data.refreshToken],
-            ]);
+            await refreshSession(apiUrl, refreshToken);
+            if (revision !== sessionRevision.current) return;
             setIsAuthenticated(true);
             if (savedUser) {
               setUser(JSON.parse(savedUser));
@@ -243,26 +262,24 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
             logger.info(
               '[AuthContext] Session refreshed and validated successfully on startup',
             );
-          } catch (refreshErr: any) {
-            const status = refreshErr?.status;
-            if (status === 401 || status === 403) {
+          } catch (refreshErr) {
+            if (
+              revision !== sessionRevision.current ||
+              (refreshErr instanceof Error && refreshErr.name === 'AbortError')
+            )
+              return;
+            const status =
+              refreshErr instanceof ApiError ? refreshErr.status : null;
+            if (status === 401) {
               logger.warn(
                 '[AuthContext] Refresh token expired or invalid on startup. Resetting local session:',
                 refreshErr,
               );
-              await clearLocalSession();
-              await AsyncStorage.multiRemove([
-                'recentCourseId',
-                'hasCompletedOnboarding',
-              ]);
-              setIsAuthenticated(false);
-              setUser(null);
-              setRecentCourseId(null);
-              setOnboardingStatus(null);
+              await notifyUnauthorized();
             } else {
               logger.warn(
                 `[AuthContext] Refresh API returned status ${status || 'network error'}, falling back to existing token session:`,
-                refreshErr?.message || refreshErr,
+                refreshErr instanceof Error ? refreshErr.message : refreshErr,
               );
               setIsAuthenticated(true);
               if (savedUser) {
@@ -271,6 +288,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
             }
           }
         } else if (token) {
+          await checkStoredSession();
+          if (revision !== sessionRevision.current) return;
           setIsAuthenticated(true);
           if (savedUser) {
             setUser(JSON.parse(savedUser));
@@ -298,7 +317,29 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     return () => {
       unsubscribe();
     };
-  }, [clearPrivateQueries, setOnboardingStatus]);
+  }, [clearPrivateQueries, endLocalSession, setOnboardingStatus]);
+
+  useEffect(() => {
+    if (!isAuthenticated || isRestoring) return;
+    let backgrounded = AppState.currentState === 'background';
+    let checking = false;
+    const controller = new AbortController();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') backgrounded = true;
+      // iOS는 백그라운드 복귀 중 inactive를 거칠 수 있다.
+      if (state !== 'active' || !backgrounded) return;
+      backgrounded = false;
+      if (checking) return;
+      checking = true;
+      void checkStoredSession(controller.signal).finally(() => {
+        checking = false;
+      });
+    });
+    return () => {
+      subscription.remove();
+      controller.abort();
+    };
+  }, [isAuthenticated, isRestoring, user?.userId]);
 
   const loginWithGoogle = useCallback(
     async (
@@ -313,6 +354,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
       clearPrivateQueries();
       try {
         const result = await googleLogin(code);
+        sessionRevision.current++;
         clearPrivateQueries();
         syncAnalyticsUserId(result.user.userId);
         void appAnalyticsTracker.logEvent('login', { method: 'google' });
@@ -356,6 +398,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
       clearPrivateQueries();
       try {
         const result = await appleLogin(payload);
+        sessionRevision.current++;
         clearPrivateQueries();
         syncAnalyticsUserId(result.user.userId);
         void appAnalyticsTracker.logEvent('login', { method: 'apple' });
@@ -379,46 +422,82 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     [appleLogin, clearPrivateQueries, setOnboardingStatus, syncAnalyticsUserId],
   );
 
-  const logout = useCallback(async () => {
-    logger.info('[AuthContext] Executing logout...');
-    clearPrivateQueries();
-    try {
-      await logoutUser();
-      logger.info('[AuthContext] Logout API call completed');
-    } catch (error) {
-      logger.warn(
-        '[AuthContext] Logout API error encountered (e.g. token expired/invalid), continuing local session cleanup:',
-        error,
-      );
-    } finally {
-      await signOutGoogle();
-      await AsyncStorage.multiRemove(SESSION_STORAGE_KEYS);
-      clearPrivateQueries();
-      setIsAuthenticated(false);
-      setUser(null);
-      setRecentCourseId(null);
-      setOnboardingStatus(null);
-      logger.info('[AuthContext] Local session cleanup finished');
-    }
-  }, [logoutUser, clearPrivateQueries, setOnboardingStatus]);
-
   const resetAuthState = useCallback(async () => {
-    logger.info('[AuthContext] Resetting local auth state without API call...');
-    clearPrivateQueries();
-    await signOutGoogle();
-    await AsyncStorage.multiRemove(SESSION_STORAGE_KEYS);
-    clearPrivateQueries();
-    setIsAuthenticated(false);
-    setUser(null);
-    setRecentCourseId(null);
-    setOnboardingStatus(null);
-  }, [clearPrivateQueries, setOnboardingStatus]);
+    try {
+      await clearLocalSession();
+    } finally {
+      endLocalSession();
+      await signOutGoogle();
+    }
+  }, [endLocalSession]);
 
-  const updateUser = useCallback((updatedFields: Partial<User>) => {
-    setUser((prevUser) =>
-      prevUser ? { ...prevUser, ...updatedFields } : null,
-    );
-  }, []);
+  const logout = useCallback(
+    async (scope: LogoutScope = 'current') => {
+      const revision = sessionRevision.current;
+      try {
+        await logoutUser(scope);
+      } catch (error) {
+        // The HTTP interceptor normally handles 401. Missing credentials fail before HTTP.
+        if (error instanceof ApiError && error.status === 401) {
+          if (revision === sessionRevision.current) await notifyUnauthorized();
+          throw error;
+        }
+        if (
+          scope === 'all' ||
+          (error instanceof Error && error.name === 'AbortError') ||
+          (error instanceof ApiError && error.status === 426)
+        ) {
+          throw error;
+        }
+        // Keep this device's offline sign-out available even when the server cannot be reached.
+        logger.warn(
+          '[AuthContext] Logging out locally after a failed session revocation',
+        );
+      }
+      // An old response must not clear a login completed while the request was pending.
+      if (revision !== sessionRevision.current) {
+        throw new DOMException('Session changed', 'AbortError');
+      }
+      await resetAuthState();
+    },
+    [logoutUser, resetAuthState],
+  );
+
+  const updateUser = useCallback(
+    (updatedFields: Partial<User>, expectedUserId?: string) => {
+      setUser((currentUser) =>
+        currentUser &&
+        (!expectedUserId || expectedUserId === currentUser.userId)
+          ? { ...currentUser, ...updatedFields }
+          : currentUser,
+      );
+    },
+    [],
+  );
+
+  const pendingPhotos = useMutationState({
+    filters: { mutationKey: PROFILE_UPDATE_MUTATION_KEY, status: 'pending' },
+    select: (mutation) => ({
+      userId: mutation.options.mutationKey?.[1],
+      image: (mutation.state.variables as UpdateUserProfilePayload | undefined)
+        ?.profileImage,
+    }),
+  });
+  const pendingPhoto = pendingPhotos
+    .filter(
+      (photo) =>
+        photo.userId === user?.userId &&
+        typeof photo.image === 'string' &&
+        photo.image,
+    )
+    .at(-1)?.image;
+  const displayedUser = useMemo(
+    () =>
+      user && typeof pendingPhoto === 'string'
+        ? { ...user, profileImageUrl: pendingPhoto }
+        : user,
+    [user, pendingPhoto],
+  );
 
   const isLoading =
     isRestoring || googleLoginPending || appleLoginPending || logoutPending;
@@ -426,7 +505,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
   const contextValue = useMemo<AuthContextType>(
     () => ({
       isAuthenticated,
-      user,
+      user: displayedUser,
       isLoading,
       recentCourseId,
       hasCompletedOnboarding,
@@ -440,7 +519,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     }),
     [
       isAuthenticated,
-      user,
+      displayedUser,
       isLoading,
       recentCourseId,
       hasCompletedOnboarding,

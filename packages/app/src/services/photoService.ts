@@ -19,7 +19,7 @@ import {
 
 /**
  * Collect representative metadata within the user's allowed photo scope; no pixels are read.
- * @param limit - Payload cap (5–100); larger values are clamped to the configured cap.
+ * @param limit - Maximum metadata records (5–20). Larger values are clamped to the configured cap.
  * @param timezone - Timestamp representation, UTC by default; not inferred capture-location timezone.
  * @returns Representative metadata using the existing analysis API contract.
  * @throws Error for denied permissions, missing/insufficient metadata or native query failures.

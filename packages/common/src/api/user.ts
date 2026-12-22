@@ -6,7 +6,7 @@ import {
   assertCompatibleAppVersion,
   createHttpClient,
   getAcceptLanguage,
-  getAppVersion,
+  getClientHeaders,
   setAcceptLanguage,
 } from './kyClient';
 import type { WithdrawRequest, WithdrawResponse } from '../types/auth';
@@ -62,14 +62,15 @@ export async function updateUserProfileApi(
   const normalizedApiUrl = apiUrl.replace(/\/$/, '');
   const targetUrl = `${normalizedApiUrl}/api/users/me/profile`;
   const acceptLanguage = getAcceptLanguage();
-  const appVersion = getAppVersion();
+  const clientHeaders = getClientHeaders();
 
   return new Promise<UpdateUserProfileResponse>((resolve, reject) => {
     if (typeof XMLHttpRequest !== 'undefined') {
       const xhr = new XMLHttpRequest();
       xhr.open('PATCH', targetUrl);
       xhr.setRequestHeader('Accept-Language', acceptLanguage);
-      if (appVersion) xhr.setRequestHeader('X-App-Version', appVersion);
+      for (const [key, value] of Object.entries(clientHeaders))
+        xhr.setRequestHeader(key, value);
 
       if (token) {
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
@@ -116,7 +117,7 @@ export async function updateUserProfileApi(
     } else {
       const headers: Record<string, string> = {
         'Accept-Language': acceptLanguage,
-        ...(appVersion ? { 'X-App-Version': appVersion } : {}),
+        ...clientHeaders,
       };
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;

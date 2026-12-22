@@ -2,7 +2,14 @@
  * @file NavigationRoot.tsx
  * @description Screen history, session-aware navigation and course progress/result access while using other features.
  */
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Alert,
   BackHandler,
@@ -13,7 +20,13 @@ import {
   View,
   StyleSheet,
 } from 'react-native';
-import { useCourseStore, type BookingKind } from '@yeolo/common';
+import { QueryClientContext } from '@tanstack/react-query';
+import {
+  logger,
+  useCourseStore,
+  type BookingKind,
+  type CourseDetail,
+} from '@yeolo/common';
 import { appAnalyticsTracker } from '../analytics/firebaseTracker';
 import { BookingScreen } from '../screens/BookingScreen';
 import type { BookingContext, OpenBooking } from '../services/bookingService';
@@ -25,12 +38,31 @@ import type { MbtiType } from '../constants/mbtiProfiles';
 import { AuthContext } from '../context';
 import { NavTab } from '../components/navigation';
 import { MainLayout, OnboardingLayout } from '../layouts';
-import { NAV_STEPS, NAV_TABS, NavStep, UI_STRINGS } from '../constants';
+import {
+  APP_CONFIG,
+  NAV_STEPS,
+  NAV_TABS,
+  NavStep,
+  UI_STRINGS,
+} from '../constants';
 import type { CourseCreateScreenProps } from '../screens/CourseCreateScreen';
 import type { CourseDetailViewState } from '../screens/CourseDetailScreen';
 import { InfoDialog } from '../components/common/InfoDialog';
+import { FirstCourseReview } from '../components/course/FirstCourseReview';
+import { getCourseDetailQueryKey } from '../hooks/queries/useCourseDetailQuery';
 import { CourseGenerationStatusCard } from '../components/course/CourseGenerationStatusCard';
 import { useCourseGenerationProgress } from '../hooks/useCourseGenerationProgress';
+import { COURSE_LIST_QUERY_KEY } from '../hooks/queries/useCourseListQuery';
+import {
+  listenForCourseNotificationOpens,
+  type CourseNotificationOpen,
+} from '../services/courseCompletionPush';
+import { cancelSseJobs } from '../services/sseRecovery';
+import { reconnectPendingCourseStream } from '../services/courseBackgroundService';
+import {
+  readPendingSseJob,
+  readSseJobSession,
+} from '../services/sseJobStorage';
 import {
   LoginScreen,
   HomeScreen,
@@ -71,6 +103,8 @@ interface NavigationState {
   history: NavStep[];
   revision: number;
 }
+
+type ReviewCandidate = { userId: string; courseId: string };
 
 export interface NavigationRootProps {
   initialStep?: NavStep;
@@ -131,6 +165,9 @@ export function NavigationRoot({
   initialShareToken = '',
 }: NavigationRootProps = {}) {
   const auth = useContext(AuthContext);
+  const queryClient = useContext(QueryClientContext);
+  const recoveryUserId =
+    auth?.isAuthenticated && !auth.isLoading ? auth.user?.userId : undefined;
   const isGenerating = useCourseStore((state) => state.isGenerating);
   const generatedCourseId = useCourseStore((state) => state.createdCourseId);
   const generationMessage = useCourseStore((state) => state.progressMessage);
@@ -173,6 +210,8 @@ export function NavigationRoot({
   const [recommendedDestination, setRecommendedDestination] =
     useState<CourseCreateScreenProps['recommendedDestination']>();
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [courseNotificationOpen, setCourseNotificationOpen] =
+    useState<CourseNotificationOpen | null>(null);
   const [showCourseInterruptionNotice, setShowCourseInterruptionNotice] =
     useState(false);
   const [selectedShareToken, setSelectedShareToken] =
@@ -190,6 +229,11 @@ export function NavigationRoot({
   const { step, history, revision } = navigation;
   const startedOnboardingUsers = useRef(new Set<string>());
   const openedGeneratedCourseId = useRef<string | null>(null);
+  const reviewCandidate = useRef<ReviewCandidate | null>(null);
+  const [reviewRequest, setReviewRequest] = useState<ReviewCandidate | null>(
+    null,
+  );
+  const dismissReview = useCallback(() => setReviewRequest(null), []);
   const onboardingUserId =
     auth?.isAuthenticated &&
     !auth.isLoading &&
@@ -228,6 +272,7 @@ export function NavigationRoot({
   // The ref advances synchronously so double taps and callbacks from an old
   // screen cannot append history or navigate after that screen has closed.
   const commitNavigation = (nextStep: NavStep, nextHistory: NavStep[]) => {
+    dismissReview();
     setShowCourseInterruptionNotice(false);
     const next = {
       step: nextStep,
@@ -255,6 +300,20 @@ export function NavigationRoot({
         ? rootStep()
         : previous || rootStep();
     commitNavigation(target, history.slice(0, -1));
+    if (step === NAV_STEPS.COURSE_DETAIL && reviewCandidate.current) {
+      const candidate = reviewCandidate.current;
+      reviewCandidate.current = null;
+      const detail = queryClient?.getQueryData<CourseDetail>(
+        getCourseDetailQueryKey(selectedCourseId),
+      );
+      if (
+        candidate.courseId === selectedCourseId &&
+        candidate.userId === authRef.current?.user?.userId &&
+        detail?.courseId === selectedCourseId &&
+        detail.userId === candidate.userId
+      )
+        setReviewRequest(candidate);
+    }
   };
 
   const navigateTo = (
@@ -302,11 +361,24 @@ export function NavigationRoot({
     navigateTo(NAV_STEPS.HOME);
   };
 
+  const openGeneratedResult = (courseId: string, userId?: string) => {
+    const recent = authRef.current?.recentCourseId;
+    reviewCandidate.current =
+      userId && (!recent || recent === courseId) ? { userId, courseId } : null;
+    setSelectedCourseId(courseId);
+  };
+
+  const openSavedCourse = (courseId: string) => {
+    reviewCandidate.current = null;
+    setSelectedCourseId(courseId);
+    navigateTo(NAV_STEPS.COURSE_DETAIL);
+  };
+
   const selectGeneratedCourse = (
     courseId: string,
-    entrySource: 'generation_screen' | 'status_card',
+    entrySource: 'generation_screen' | 'status_card' | 'push_notification',
   ) => {
-    setSelectedCourseId(courseId);
+    openGeneratedResult(courseId, recoveryUserId);
     if (openedGeneratedCourseId.current === courseId) return;
     openedGeneratedCourseId.current = courseId;
     void appAnalyticsTracker.logEvent('course_result_opened', {
@@ -393,7 +465,9 @@ export function NavigationRoot({
     const wasAuthenticated = previousAuthenticated.current;
     previousAuthenticated.current = auth?.isAuthenticated;
     if (wasAuthenticated && !auth?.isAuthenticated) {
+      useCourseStore.getState().resetCourseState();
       openedGeneratedCourseId.current = null;
+      reviewCandidate.current = null;
       setGenerationSession(null);
       setShowGenerationStatus(false);
       setSelectedCourseId('');
@@ -421,6 +495,97 @@ export function NavigationRoot({
     auth?.hasCompletedOnboarding,
     selectedShareToken,
   ]);
+
+  useEffect(
+    () => listenForCourseNotificationOpens(setCourseNotificationOpen),
+    [],
+  );
+
+  useEffect(() => {
+    if (!recoveryUserId || !courseNotificationOpen) return;
+    setCourseNotificationOpen(null);
+    if (courseNotificationOpen.userId !== recoveryUserId) return;
+
+    const current = navStateRef.current;
+    if (
+      current.step === NAV_STEPS.COURSE_DETAIL &&
+      selectedCourseId === courseNotificationOpen.courseId
+    ) {
+      return;
+    }
+    const previous = current.step;
+    const nextHistory =
+      previous &&
+      previous !== NAV_STEPS.COURSE_DETAIL &&
+      !NON_HISTORY_STEPS.includes(previous)
+        ? [...current.history, previous]
+        : current.history;
+    selectGeneratedCourse(courseNotificationOpen.courseId, 'push_notification');
+    setSelectedShareToken('');
+    commitNavigation(
+      NAV_STEPS.COURSE_DETAIL,
+      nextHistory.length ? nextHistory : [rootStep()],
+    );
+  }, [courseNotificationOpen, recoveryUserId, selectedCourseId]);
+
+  const signedInUserId = auth?.user?.userId ?? null;
+  useEffect(() => {
+    if (!auth?.isAuthenticated) return;
+    return () => cancelSseJobs(signedInUserId);
+  }, [auth?.isAuthenticated, signedInUserId]);
+
+  useEffect(() => {
+    if (!recoveryUserId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const recoverCourse = async () => {
+      const jobId = await readPendingSseJob('course', recoveryUserId);
+      if (!jobId || signal.aborted) return;
+      const { userId, accessToken } = await readSseJobSession();
+      if (userId !== recoveryUserId || !accessToken || signal.aborted) return;
+
+      const apiUrl =
+        process.env.EXPO_PUBLIC_API_URL || APP_CONFIG.DEFAULT_API_URL;
+      const courseId = await useCourseStore
+        .getState()
+        .resumeCourse((callbacks) => {
+          setGenerationSession({ awaitingStart: false });
+          setShowGenerationStatus(true);
+          return reconnectPendingCourseStream(
+            apiUrl,
+            accessToken,
+            recoveryUserId,
+            jobId,
+            callbacks,
+            signal,
+          );
+        }, signal);
+      if (courseId && !signal.aborted) {
+        void queryClient?.invalidateQueries({
+          queryKey: COURSE_LIST_QUERY_KEY,
+        });
+      }
+    };
+    const recoverTaste = async () => {
+      const jobId = await readPendingSseJob('taste', recoveryUserId);
+      const current = navStateRef.current;
+      if (
+        !signal.aborted &&
+        jobId &&
+        current.revision <= 1 &&
+        (current.step === NAV_STEPS.HOME || current.step === NAV_STEPS.PHOTO)
+      ) {
+        commitNavigation(NAV_STEPS.TASTE, [current.step]);
+      }
+    };
+    void recoverCourse().catch((error) =>
+      logger.warn('[Navigation] Could not restore the course job:', error),
+    );
+    void recoverTaste().catch((error) =>
+      logger.warn('[Navigation] Could not restore the taste job:', error),
+    );
+    return () => controller.abort();
+  }, [queryClient, recoveryUserId]);
 
   useEffect(() => {
     if (auth?.recentCourseId && !selectedCourseId && auth.isAuthenticated) {
@@ -779,13 +944,12 @@ export function NavigationRoot({
           <MainLayout currentTab={NAV_TABS.EXPLORE} onTabPress={handleTabPress}>
             <CourseListScreen
               onDeleted={(courseId) => {
-                if (selectedCourseId === courseId) setSelectedCourseId('');
+                setSelectedCourseId((current) =>
+                  current === courseId ? '' : current,
+                );
               }}
               onBack={() => navigateTo(NAV_STEPS.HOME)}
-              onSelectCourse={(courseId) => {
-                setSelectedCourseId(courseId);
-                navigateTo(NAV_STEPS.COURSE_DETAIL);
-              }}
+              onSelectCourse={openSavedCourse}
               onCreateCourse={() => {
                 if (auth?.hasCompletedOnboarding === false) {
                   navigateTo(NAV_STEPS.PHOTO);
@@ -933,10 +1097,7 @@ export function NavigationRoot({
                 }
               }}
               onNavigateToPhotoConsent={() => navigateTo(NAV_STEPS.PHOTO)}
-              onSelectCourse={(courseId) => {
-                setSelectedCourseId(courseId);
-                navigateTo(NAV_STEPS.COURSE_DETAIL);
-              }}
+              onSelectCourse={openSavedCourse}
             />
           </MainLayout>
         );
@@ -982,6 +1143,9 @@ export function NavigationRoot({
             onDismiss={() => setShowGenerationStatus(false)}
           />
         )}
+      {reviewRequest && reviewRequest.userId === recoveryUserId && (
+        <FirstCourseReview {...reviewRequest} onDismiss={dismissReview} />
+      )}
       <InfoDialog
         visible={showCourseInterruptionNotice && step === NAV_STEPS.HOME}
         testID='course-interruption-notice'

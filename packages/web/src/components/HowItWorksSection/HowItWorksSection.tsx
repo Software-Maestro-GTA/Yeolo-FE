@@ -1,91 +1,118 @@
-'use client';
 /**
  * @file HowItWorksSection.tsx
- * @description 여행 시작 단계를 선택해 살펴볼 수 있는 접근 가능한 앱 이용 안내
+ * @description 취향 분석, 여행 조건 선택, 코스 공유 과정을 단계별 예시로 안내합니다.
  */
+'use client';
+
+import Image from 'next/image';
 import { useState } from 'react';
-import { ArrowRightIcon } from '@/components/Icons';
-export interface HowItWorksSectionProps {
-  className?: string;
-}
-const STEPS = [
+import { ChevronRightIcon } from '@/components/Icons';
+
+const steps = [
   {
-    title: '나를 알아가는 시간',
     label: '여행 취향 분석',
+    heading: '내가 좋아하는 풍경 찾기',
     description:
-      '사진으로 취향을 찾거나 MBTI로 시작해 보세요. 내가 좋아하는 여행의 모습이 조금 더 선명해져요.',
-    tags: ['사진으로 취향 발견', 'MBTI로 간편하게'],
-    heading: '여행의 시작은, 나로부터.',
+      '앱에서 여행 사진을 골라 취향을 알아보세요. 사진 없이 MBTI만으로도 시작할 수 있어요.',
   },
   {
-    title: '떠나고 싶은 곳을 골라요',
     label: '목적지·일정 설정',
+    heading: '여행지와 날짜, 예산 고르기',
     description:
-      '목적지와 여행 날짜, 예산만 정하면 준비 끝. 취향에 맞는 장소와 동선을 한눈에 확인할 수 있어요.',
-    tags: ['목적지와 날짜', '나에게 맞는 예산'],
-    heading: '복잡한 계획은 가볍게.',
+      '도시와 여행 날짜를 정하고 1인당 예산을 고르면 여로가 하루씩 일정을 짜 드려요.',
   },
   {
-    title: '함께 나누면 더 좋은 여행',
     label: '일정 확인 & 공유',
+    heading: '완성한 코스를 친구에게 보내기',
     description:
-      '완성된 코스를 확인하고 친구에게 공유해 보세요. 다녀온 여행은 사진을 모아 릴스로 간직할 수 있어요.',
-    tags: ['친구에게 코스 공유', '여행을 릴스로 기록'],
-    heading: '설렘은 함께, 기억은 오래.',
+      '하루에 들를 장소와 예상 경비를 확인하세요. 공유 링크로 친구를 초대할 수도 있어요.',
   },
 ];
-export function HowItWorksSection({ className = '' }: HowItWorksSectionProps) {
+
+function Example({ active }: { active: number }) {
+  if (active === 0)
+    return (
+      <div className='about-album'>
+        {['kyoto', 'jeju', 'paris'].map((id) => (
+          <Image
+            key={id}
+            alt=''
+            src={'/images/dest-' + id + '.png'}
+            width={192}
+            height={224}
+            sizes='(max-width: 520px) 33vw, 192px'
+          />
+        ))}
+        <Image alt='' src='/about/magnifier.png' width={130} height={130} />
+      </div>
+    );
+  if (active === 1)
+    return (
+      <div className='about-receipt'>
+        {[
+          ['plane', '여행지', '대한민국 · 제주'],
+          ['calendar', '여행 날짜', '9월 4일 – 9월 6일'],
+          ['budget', '여행 예산', '총 100만원'],
+        ].map(([icon, label, value]) => (
+          <div key={label}>
+            <Image
+              alt=''
+              src={'/planner/' + icon + '.svg'}
+              width={18}
+              height={18}
+            />
+            {label}
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+    );
+  return (
+    <div className='about-postcard'>
+      <Image alt='' src='/images/dest-jeju.png' width={340} height={160} />
+      <div>
+        대한민국 · 제주 <span>2박 3일</span>
+      </div>
+      <strong>에메랄드빛 바다와 오름</strong>
+      <Image alt='' src='/planner/detail/share.svg' width={24} height={24} />
+    </div>
+  );
+}
+
+export function HowItWorksSection() {
   const [active, setActive] = useState(0);
-  const step = STEPS[active];
+  const step = steps[active];
   return (
     <section
       id='how-it-works'
-      className={`how-section section-space ${className}`}
+      className='site-container about-guide'
       aria-labelledby='how-title'>
-      <div className='site-container how-grid'>
-        <div>
-          <span className='eyebrow'>HOW TO YEOLO</span>
-          <h2 id='how-title' className='section-title'>
-            여행 준비,
-            <br />
-            이렇게 쉬워져요.
-          </h2>
-          <div className='step-list'>
-            {STEPS.map((item, index) => (
-              <button
-                key={item.label}
-                type='button'
-                aria-pressed={active === index}
-                aria-controls='step-preview'
-                className={`step-button${active === index ? ' is-active' : ''}`}
-                onClick={() => setActive(index)}>
-                <span className='step-index'>0{index + 1}</span>
-                <span>
-                  <small>{item.label}</small>
-                  <strong>{item.title}</strong>
-                </span>
-                <ArrowRightIcon size={20} aria-hidden='true' />
-              </button>
-            ))}
-          </div>
+      <div>
+        <h2 id='how-title'>
+          여행 준비, <br />
+          이렇게 쉬워져요.
+        </h2>
+        <div className='about-steps'>
+          {steps.map(({ label }, index) => (
+            <button
+              key={label}
+              type='button'
+              onClick={() => setActive(index)}
+              aria-pressed={active === index}
+              aria-controls='step-preview'>
+              <span>{index + 1}</span>
+              {label}
+              <ChevronRightIcon aria-hidden className='size-5' />
+            </button>
+          ))}
         </div>
-        <div
-          id='step-preview'
-          className='step-preview'
-          aria-live='polite'
-          aria-atomic='true'>
-          <span className='preview-kicker'>STEP 0{active + 1}</span>
-          <div className='step-art step-art--number' aria-hidden='true'>
-            0{active + 1}
-          </div>
-          <h3>{step.heading}</h3>
-          <p>{step.description}</p>
-          <div className='tag-row'>
-            {step.tags.map((tag) => (
-              <span key={tag}>{tag}</span>
-            ))}
-          </div>
+      </div>
+      <div id='step-preview' aria-live='polite' aria-atomic='true'>
+        <div aria-hidden='true' className='about-illustration' key={active}>
+          <Example active={active} />
         </div>
+        <h3>{step.heading}</h3>
+        <p>{step.description}</p>
       </div>
     </section>
   );

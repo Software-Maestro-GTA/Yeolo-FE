@@ -1,13 +1,11 @@
 /**
  * @file app.config.js
- * @description Expo environment configuration and iOS background course generation capabilities.
+ * @description Expo configuration for Firebase push and native background course generation.
  */
 
 module.exports = ({ config }) => {
   const googleScheme =
     process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID_REVERSE || '';
-
-  const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
 
   const airbridgeAppName = process.env.AIRBRIDGE_APP_NAME || 'yeolo';
   const airbridgeAppToken = process.env.AIRBRIDGE_APP_SDK_TOKEN || '';
@@ -28,13 +26,7 @@ module.exports = ({ config }) => {
     plugins: [
       ...(config.plugins || []),
       'expo-apple-authentication',
-      [
-        'react-native-maps',
-        {
-          iosGoogleMapsApiKey: googleMapsApiKey,
-          androidGoogleMapsApiKey: googleMapsApiKey,
-        },
-      ],
+      './scripts/withCoursePushScene',
       [
         'airbridge-expo-sdk',
         {
@@ -45,25 +37,22 @@ module.exports = ({ config }) => {
     ],
     android: {
       ...config.android,
-      config: {
-        ...config.android?.config,
-        googleMaps: {
-          apiKey: googleMapsApiKey,
-        },
-      },
+      permissions: [
+        ...new Set([
+          ...(config.android?.permissions || []),
+          'android.permission.POST_NOTIFICATIONS',
+        ]),
+      ],
       googleServicesFile: androidGoogleServices,
     },
     ios: {
       ...config.ios,
-      config: {
-        ...config.ios?.config,
-        googleMapsApiKey: googleMapsApiKey,
-      },
       bundleIdentifier: 'com.yeolo-travel.app',
       usesAppleSignIn: true,
       entitlements: {
         ...config.ios?.entitlements,
         'com.apple.developer.applesignin': ['Default'],
+        'aps-environment': 'production',
       },
       googleServicesFile: iosGoogleServices,
       infoPlist: {

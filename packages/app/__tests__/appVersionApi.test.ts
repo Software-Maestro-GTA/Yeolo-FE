@@ -13,6 +13,7 @@ import {
   refreshTokenApi,
   setAcceptLanguage,
   setAppVersion,
+  setClientPlatform,
   setTokenGetter,
   setTokenSetter,
   setUnauthorizedHandler,
@@ -36,6 +37,7 @@ describe('app version HTTP contract', () => {
   beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
   beforeEach(() => {
     jest.clearAllMocks();
+    setClientPlatform('ios');
     setAppVersion('1.2.1');
     setAcceptLanguage('en');
     setTokenGetter(async () => ({
@@ -50,6 +52,7 @@ describe('app version HTTP contract', () => {
     server.resetHandlers();
     setVersionMismatchHandler(null);
     setAppVersion('');
+    setClientPlatform('web');
     setAcceptLanguage('ko');
     setTokenGetter(async () => ({}));
     setUnauthorizedHandler(() => {});

@@ -3,8 +3,20 @@
  * @description Verifies UI v3 navigation, course interruption home/history cleanup, onboarding paths and deep links.
  */
 import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { logEvent } from '@react-native-firebase/analytics';
+import {
+  getInitialNotification,
+  onNotificationOpenedApp,
+  type RemoteMessage,
+} from '@react-native-firebase/messaging';
 import { useCourseStore } from '@yeolo/common';
-import { BackHandler, Platform, PanResponder } from 'react-native';
+import { BackHandler, Linking, Platform, PanResponder } from 'react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as StoreReview from 'expo-store-review';
+import { getCourseDetailQueryKey } from '../src/hooks/queries/useCourseDetailQuery';
+import { getCourseListQueryKey } from '../src/hooks/queries/useCourseListQuery';
+import { APP_CONFIG } from '../src/constants/config';
 import { fireEvent, waitFor, act } from '@testing-library/react-native';
 import {
   NavigationRoot,
@@ -12,6 +24,8 @@ import {
   handlePanResponderRelease,
 } from '../src/navigation/NavigationRoot';
 import { AuthContext } from '../src/context';
+import { trackSseJob } from '../src/services/sseRecovery';
+import * as courseBackgroundService from '../src/services/courseBackgroundService';
 import { renderWithQueryClient as render } from './test-utils';
 
 jest.mock('../src/screens', () => {
@@ -202,6 +216,293 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
     logout: jest.fn(),
   };
 
+  describe('첫 코스 후기 요청', () => {
+    const courseId = 'course-123';
+    const userId = 'review-account';
+    const course = { courseId, userId };
+    let client: QueryClient;
+    beforeEach(() => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+      client = new QueryClient();
+      client.setQueryData(getCourseDetailQueryKey(courseId), course);
+      client.setQueryData(getCourseListQueryKey(userId), [course]);
+    });
+    afterEach(async () => {
+      client.clear();
+      await AsyncStorage.clear();
+      jest.restoreAllMocks();
+      jest.clearAllMocks();
+    });
+    const mount = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <AuthContext.Provider
+            value={{ ...mockAuthContext, user: { userId } } as any}>
+            <NavigationRoot />
+          </AuthContext.Provider>
+        </QueryClientProvider>,
+      );
+    async function complete() {
+      const ui = await mount();
+      await fireEvent.press(ui.getByText(/^Create Course$/i));
+      await fireEvent.press(ui.getByText(/^Generate Course$/i));
+      await fireEvent.press(ui.getByText(/^Complete Course Generation$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      return ui;
+    }
+    it('뒤로가면 이전 화면에서 후기 작성을 선택하고 스토어 열기에 실패하면 다시 시도한다', async () => {
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.getByText(/^Create Course$/i)).toBeTruthy();
+      await ui.findByText(/별점과 후기/);
+      expect(Linking.openURL).not.toHaveBeenCalled();
+      jest
+        .mocked(Linking.openURL)
+        .mockRejectedValueOnce(new Error('unavailable'));
+      await fireEvent.press(ui.getByText('Play 스토어로 이동'));
+      await ui.findByText(/스토어를 열지 못했어요/);
+      await fireEvent.press(ui.getByText('Play 스토어로 이동'));
+      expect(Linking.openURL).toHaveBeenCalledWith(APP_CONFIG.PLAY_STORE_URL);
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+    });
+    it('시스템 뒤로가기로도 안내하고 건너뛴 뒤 다시 실행해도 반복하지 않는다', async () => {
+      const back = jest.spyOn(BackHandler, 'addEventListener');
+      const ui = await complete();
+      const handler = back.mock.calls
+        .filter(([event]) => event === 'hardwareBackPress')
+        .at(-1)![1];
+      await act(async () => {
+        expect(handler({} as never)).toBe(true);
+      });
+      await fireEvent.press(await ui.findByText('건너뛰기'));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      await ui.unmount();
+      const next = await complete();
+      await fireEvent.press(next.getByText(/^Detail Back$/i));
+      expect(next.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('보관함에서 연 코스와 두 번째 코스에는 안내하지 않는다', async () => {
+      const saved = await mount();
+      await fireEvent.press(saved.getByText(/^Go to Explore$/i));
+      await fireEvent.press(saved.getByText(/^Select Course$/i));
+      await fireEvent.press(saved.getByText(/^Detail Back$/i));
+      expect(saved.queryByTestId('first-course-review')).toBeNull();
+      await saved.unmount();
+      client.setQueryData(getCourseListQueryKey(userId), [
+        course,
+        { courseId: 'old' },
+      ]);
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('상세를 읽지 못하면 안내를 건너뛴다', async () => {
+      client.removeQueries({ queryKey: getCourseDetailQueryKey(courseId) });
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+    });
+    it('다른 계정의 결과에는 후기 요청을 띄우지 않는다', async () => {
+      client.setQueryData(getCourseDetailQueryKey(courseId), {
+        ...course,
+        userId: 'other',
+      });
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('생성 상태 카드에서 결과를 확인한 뒤에도 안내를 닫을 수 있다', async () => {
+      const ui = await mount();
+      await fireEvent.press(ui.getByText(/^Create Course$/i));
+      await fireEvent.press(ui.getByText(/^Generate Course$/i));
+      await fireEvent.press(ui.getByText(/^Leave Course Generation$/i));
+      await act(async () => useCourseStore.getState().setComplete(courseId));
+      await fireEvent.press(ui.getByTestId('course-generation-status-action'));
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      await fireEvent.press(
+        await ui.findByTestId('first-course-review-backdrop', {
+          includeHiddenElements: true,
+        }),
+      );
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('iOS 시스템 리뷰를 지원하지 않을 때는 복귀만 한다', async () => {
+      jest.replaceProperty(Platform, 'OS', 'ios');
+      jest.mocked(StoreReview.isAvailableAsync).mockResolvedValueOnce(false);
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      await waitFor(() =>
+        expect(StoreReview.isAvailableAsync).toHaveBeenCalledTimes(1),
+      );
+      expect(StoreReview.requestReview).not.toHaveBeenCalled();
+      expect(ui.getByText(/^Create Course$/i)).toBeTruthy();
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+    it('iOS에서는 시스템 리뷰만 요청한다', async () => {
+      jest.replaceProperty(Platform, 'OS', 'ios');
+      const ui = await complete();
+      await fireEvent.press(ui.getByText(/^Detail Back$/i));
+      await waitFor(() =>
+        expect(StoreReview.requestReview).toHaveBeenCalledTimes(1),
+      );
+      expect(ui.queryByTestId('first-course-review')).toBeNull();
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('course completion push', () => {
+    const userId = 'push-account';
+    const courseId = '08d76c1d-1029-4f8d-96e4-a487d1255e40';
+    const notification: RemoteMessage = {
+      messageId: 'course-push-message',
+      fcmOptions: {},
+      data: { type: 'course_generation_completed', userId, courseId },
+    };
+    const signedIn = { ...mockAuthContext, user: { userId } } as any;
+    const openedResults = () =>
+      jest
+        .mocked(logEvent)
+        .mock.calls.filter(([, name]) => name === 'course_result_opened')
+        .map(([, , params]) => params);
+
+    beforeEach(() => {
+      jest.mocked(logEvent).mockClear();
+    });
+
+    it('opens the tapped course after cold-start authentication is restored', async () => {
+      jest.mocked(getInitialNotification).mockResolvedValueOnce(notification);
+      const ui = await render(
+        <AuthContext.Provider
+          value={{
+            ...signedIn,
+            user: null,
+            isLoading: true,
+            isAuthenticated: false,
+          }}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(ui.queryByText(`CourseDetailScreen: ${courseId}`)).toBeNull();
+      expect(openedResults()).toEqual([]);
+
+      await ui.rerender(
+        <AuthContext.Provider value={signedIn}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(
+        await ui.findByText(`CourseDetailScreen: ${courseId}`),
+      ).toBeTruthy();
+      expect(openedResults()).toEqual([{ entry_source: 'push_notification' }]);
+      await fireEvent.press(ui.getByText('Detail Back'));
+      expect(ui.getByText('Create Course')).toBeTruthy();
+    });
+
+    it('opens only a valid course push belonging to the signed-in account', async () => {
+      let open: (message: RemoteMessage) => void = () => {};
+      const unsubscribe = jest.fn();
+      jest
+        .mocked(onNotificationOpenedApp)
+        .mockImplementationOnce((_messaging, listener) => {
+          open = listener;
+          return unsubscribe;
+        });
+      const ui = await render(
+        <AuthContext.Provider value={signedIn}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+
+      await act(async () => {
+        open({
+          ...notification,
+          messageId: 'other-owner-push',
+          data: { ...notification.data, userId: 'other' },
+        });
+        open({
+          ...notification,
+          data: { ...notification.data, courseId: 'invalid' },
+        });
+      });
+      expect(ui.queryByText(`CourseDetailScreen: ${courseId}`)).toBeNull();
+      expect(openedResults()).toEqual([]);
+
+      await act(async () => open(notification));
+      expect(
+        await ui.findByText(`CourseDetailScreen: ${courseId}`),
+      ).toBeTruthy();
+      await fireEvent.press(ui.getByText('Detail Back'));
+      await act(async () => open({ ...notification, messageId: 'repeat' }));
+      expect(openedResults()).toEqual([{ entry_source: 'push_notification' }]);
+      await ui.unmount();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('restores the signed-in account’s pending course into the status card', async () => {
+    const userId = 'resume-course-owner';
+    const jobId = 'feade23b-53af-4fab-98eb-36fc7528eebf';
+    const storageKey = `sse-job:course:${userId}`;
+    await AsyncStorage.multiSet([
+      ['user', JSON.stringify({ userId })],
+      ['accessToken', 'restored-token'],
+      [storageKey, jobId],
+    ]);
+    const reconnect = jest
+      .spyOn(courseBackgroundService, 'reconnectPendingCourseStream')
+      .mockResolvedValue('restored-course');
+
+    try {
+      const ui = await render(
+        <AuthContext.Provider
+          value={{ ...mockAuthContext, user: { userId } } as any}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      await ui.findByText('결과 보기');
+      expect(reconnect).toHaveBeenCalledTimes(1);
+      expect(reconnect).toHaveBeenCalledWith(
+        expect.any(String),
+        'restored-token',
+        userId,
+        jobId,
+        expect.any(Object),
+        expect.any(Object),
+      );
+      await fireEvent.press(ui.getByTestId('course-generation-status-action'));
+      expect(ui.getByText('CourseDetailScreen: restored-course')).toBeTruthy();
+    } finally {
+      reconnect.mockRestore();
+      await AsyncStorage.multiRemove(['user', 'accessToken', storageKey]);
+    }
+  });
+
+  it('reopens taste analysis when the signed-in account has a pending job', async () => {
+    const userId = 'resume-taste-owner';
+    const storageKey = `sse-job:taste:${userId}`;
+    await AsyncStorage.setItem(
+      storageKey,
+      '5b350013-ec5c-4503-9153-09172b130392',
+    );
+    try {
+      const ui = await render(
+        <AuthContext.Provider
+          value={{ ...mockAuthContext, user: { userId } } as any}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(await ui.findByText('Real Analysis')).toBeTruthy();
+    } finally {
+      await AsyncStorage.removeItem(storageKey);
+    }
+  });
+
   it('생성 중 홈으로 나가 다른 기능을 사용하고 완료 카드로 해당 결과를 연다', async () => {
     const ui = await render(
       <AuthContext.Provider value={mockAuthContext as any}>
@@ -331,6 +632,33 @@ describe('NavigationRoot - course detail and onboarding navigation', () => {
     expect(ui.getByText('Create Course')).toBeTruthy();
     expect(ui.getByTestId('course-interruption-notice')).toBeTruthy();
     expect(ui.queryByTestId('course-generation-status')).toBeNull();
+  });
+
+  it('로그아웃하면 실행 중인 분석과 코스 작업의 연결 대기를 취소한다', async () => {
+    const userId = 'job-owner';
+    const signedIn = { ...mockAuthContext, user: { userId } };
+    const ui = await render(
+      <AuthContext.Provider value={signedIn as any}>
+        <NavigationRoot />
+      </AuthContext.Provider>,
+    );
+    const course = new AbortController();
+    const taste = new AbortController();
+    const releaseCourse = trackSseJob(userId, course);
+    const releaseTaste = trackSseJob(userId, taste);
+    try {
+      await ui.rerender(
+        <AuthContext.Provider
+          value={{ ...signedIn, isAuthenticated: false, user: null } as any}>
+          <NavigationRoot />
+        </AuthContext.Provider>,
+      );
+      expect(course.signal.aborted).toBe(true);
+      expect(taste.signal.aborted).toBe(true);
+    } finally {
+      releaseCourse();
+      releaseTaste();
+    }
   });
 
   it('로그아웃 후에는 완료된 이전 계정의 진행 카드를 표시하지 않는다', async () => {

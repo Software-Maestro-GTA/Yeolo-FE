@@ -3,6 +3,33 @@
  * @description Global native-module mocks for isolated @yeolo/app Jest tests.
  */
 
+jest.mock('@react-native-community/netinfo', () => ({
+  refresh: jest
+    .fn()
+    .mockResolvedValue({ isConnected: true, isInternetReachable: true }),
+  addEventListener: jest.fn(() => jest.fn()),
+}));
+
+jest.mock('@react-native-firebase/messaging', () => ({
+  AuthorizationStatus: { AUTHORIZED: 1, PROVISIONAL: 2 },
+  getMessaging: jest.fn(() => ({})),
+  getInitialNotification: jest.fn().mockResolvedValue(null),
+  onNotificationOpenedApp: jest.fn(() => jest.fn()),
+  onTokenRefresh: jest.fn(() => jest.fn()),
+  getToken: jest.fn(),
+  deleteToken: jest.fn().mockResolvedValue(undefined),
+  isDeviceRegisteredForRemoteMessages: jest.fn(() => true),
+  registerDeviceForRemoteMessages: jest.fn().mockResolvedValue(undefined),
+  requestPermission: jest.fn().mockResolvedValue(1),
+}));
+
+jest.mock('expo-crypto', () => ({ randomUUID: require('crypto').randomUUID }));
+
+jest.mock('expo-store-review', () => ({
+  isAvailableAsync: jest.fn().mockResolvedValue(true),
+  requestReview: jest.fn().mockResolvedValue(undefined),
+}));
+
 // Native decoding and cache hits are verified in the simulator, not by Jest.
 jest.mock('expo-video', () => {
   const React = require('react');
@@ -109,25 +136,6 @@ jest.mock('expo-apple-authentication', () => ({
   },
   isAvailableAsync: jest.fn().mockResolvedValue(true),
 }));
-
-jest.mock('react-native-maps', () => {
-  const mockReact = require('react');
-  const { View: mockView } = require('react-native');
-  const MockMapView = (props) =>
-    mockReact.createElement(mockView, props, props.children);
-  const MockMarker = (props) =>
-    mockReact.createElement(mockView, props, props.children);
-  const MockPolyline = (props) =>
-    mockReact.createElement(mockView, props, props.children);
-  return {
-    __esModule: true,
-    default: MockMapView,
-    Marker: MockMarker,
-    Polyline: MockPolyline,
-    PROVIDER_GOOGLE: 'google',
-    PROVIDER_DEFAULT: 'default',
-  };
-});
 
 jest.mock('react-native-webview', () => {
   const mockReact = require('react');

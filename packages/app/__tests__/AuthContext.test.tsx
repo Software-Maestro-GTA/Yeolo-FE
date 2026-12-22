@@ -1,8 +1,14 @@
 /**
  * @file AuthContext.test.tsx
- * @description Unit tests for AuthContext state management and auto-login restore.
+ * @description Validates login, session recovery, expiry and logout against the MSW auth API.
+ * @jest-environment-options {"customExportConditions":["node","node-addons"]}
  */
 import React from 'react';
+import { Alert, AppState, type AppStateStatus } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createTestQueryClient } from './test-utils';
+import { notifyUnauthorized } from '../src/services/authService';
 import { renderHook, act, waitFor } from '@testing-library/react-native';
 import { logEvent, setUserId } from '@react-native-firebase/analytics';
 import { analyticsService } from '@yeolo/common';
@@ -12,142 +18,54 @@ import { AuthProvider, AuthContext } from '../src/context/AuthContext';
 import { server } from './mocks/server';
 import { http, HttpResponse } from 'msw';
 
-let shouldFail = false;
-const originalFetch = globalThis.fetch;
-
-beforeAll(() => {
-  globalThis.fetch = jest.fn(async (url: any, options: any) => {
-    const requestUrl = typeof url === 'string' ? url : (url && url.url) || '';
-    if (
-      typeof requestUrl === 'string' &&
-      requestUrl.includes('/api/auth/apple')
-    ) {
-      if (shouldFail) {
-        return new Response(
-          JSON.stringify({
-            status: 400,
-            message: '유효하지 않은 Apple OAuth 인가 코드입니다.',
-            data: null,
-          }),
-          {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-          },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          status: 200,
-          message: '로그인 성공',
-          data: {
-            user: {
-              userId: '550e8400-e29b-41d4-a716-446655440001',
-              provider: 'apple',
-              email: 'appleuser@privacy.apple.com',
-              displayName: 'Apple User',
-              profileImageUrl: null,
-              status: 'active',
-              lastLoginAt: '2026-08-04T10:00:00Z',
-            },
-            doOnboarding: false,
-            recentCourseId: '550e8400-e29b-41d4-a716-446655440030',
-            accessToken: 'mock-apple-access-token',
-            refreshToken: 'mock-apple-refresh-token',
-          },
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
-    }
-    if (
-      typeof requestUrl === 'string' &&
-      requestUrl.includes('/api/auth/refresh')
-    ) {
-      return new Response(
-        JSON.stringify({
-          status: 200,
-          message: '토큰 재발급 성공',
-          data: {
-            accessToken: 'new-refreshed-access-token',
-            refreshToken: 'new-refreshed-refresh-token',
-          },
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
-    }
-    if (
-      typeof requestUrl === 'string' &&
-      requestUrl.includes('/api/auth/google')
-    ) {
-      if (shouldFail) {
-        return new Response(
-          JSON.stringify({
-            status: 400,
-            message: '인가 코드가 유효하지 않습니다.',
-            data: null,
-          }),
-          {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-          },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          status: 200,
-          message: '로그인 성공',
-          data: {
-            user: {
-              userId: '550e8400-e29b-41d4-a716-446655440000',
-              provider: 'google',
-              email: 'user@gmail.com',
-              displayName: '최고민수',
-              profileImageUrl: 'https://lh3.googleusercontent.com/avatar',
-              status: 'active',
-              lastLoginAt: '2026-07-16T11:00:00Z',
-            },
-            doOnboarding: true,
-            recentCourseId: '550e8400-e29b-41d4-a716-446655440030',
-            accessToken: 'mock-access-token',
-            refreshToken: 'mock-refresh-token',
-          },
-        }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
-    }
-    return originalFetch(url, options);
-  }) as any;
-});
-
-import AsyncStorage from '@react-native-async-storage/async-storage';
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 
 beforeEach(async () => {
   await AsyncStorage.clear();
-  shouldFail = false;
   jest.clearAllMocks();
   analyticsService.registerTracker(appAnalyticsTracker);
+  server.use(
+    http.post('*/api/auth/google', () =>
+      HttpResponse.json({
+        status: 200,
+        message: '로그인 성공',
+        data: {
+          user: {
+            userId: '550e8400-e29b-41d4-a716-446655440000',
+            provider: 'google',
+            email: 'user@gmail.com',
+            displayName: '최고민수',
+            profileImageUrl: 'https://lh3.googleusercontent.com/avatar',
+            status: 'active',
+            lastLoginAt: '2026-07-16T11:00:00Z',
+          },
+          doOnboarding: true,
+          recentCourseId: '550e8400-e29b-41d4-a716-446655440030',
+          accessToken: 'mock-access-token',
+          refreshToken: 'mock-refresh-token',
+        },
+      }),
+    ),
+    http.post('*/api/auth/logout', () =>
+      HttpResponse.json({ status: 200, message: '로그아웃 성공', data: null }),
+    ),
+    http.post('*/api/auth/logout-all', () =>
+      HttpResponse.json({
+        status: 200,
+        message: '전체 기기 로그아웃 성공',
+        data: null,
+      }),
+    ),
+  );
 });
 
 afterEach(() => {
-  shouldFail = false;
+  server.resetHandlers();
   analyticsService.unregisterTracker(appAnalyticsTracker);
-  jest.clearAllMocks();
+  jest.restoreAllMocks();
 });
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createTestQueryClient } from './test-utils';
-
-afterAll(() => {
-  globalThis.fetch = originalFetch;
-});
+afterAll(() => server.close());
 
 describe('AuthContext', () => {
   const createWrapper = (queryClient = createTestQueryClient()) => {
@@ -185,9 +103,7 @@ describe('AuthContext', () => {
       wrapper: createWrapper(),
     });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     let res: any;
     await act(async () => {
@@ -251,9 +167,7 @@ describe('AuthContext', () => {
       wrapper: createWrapper(),
     });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     let res: any;
     await act(async () => {
@@ -293,15 +207,24 @@ describe('AuthContext', () => {
       GoogleSignin,
     } = require('@react-native-google-signin/google-signin');
     const signOutSpy = jest.spyOn(GoogleSignin, 'signOut');
-    shouldFail = true;
+    server.use(
+      http.post('*/api/auth/google', () =>
+        HttpResponse.json(
+          {
+            status: 400,
+            message: '인가 코드가 유효하지 않습니다.',
+            data: null,
+          },
+          { status: 400 },
+        ),
+      ),
+    );
 
     const { result } = await renderHook(() => React.useContext(AuthContext)!, {
       wrapper: createWrapper(),
     });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     await act(async () => {
       await expect(
@@ -331,9 +254,7 @@ describe('AuthContext', () => {
       wrapper: createWrapper(),
     });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.isAuthenticated).toBe(true);
     expect(result.current.recentCourseId).toBe(
@@ -373,9 +294,7 @@ describe('AuthContext', () => {
       wrapper: createWrapper(),
     });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.isAuthenticated).toBe(true);
     expect(result.current.recentCourseId).toBe(
@@ -395,6 +314,9 @@ describe('AuthContext', () => {
   });
 
   it('401 Unauthorized 이벤트(notifyUnauthorized) 발생 시 토큰을 비우고 비인증 상태로 초기화되어야 한다', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await AsyncStorage.setItem('recentCourseId', 'course');
+    await AsyncStorage.setItem('hasCompletedOnboarding', 'true');
     await AsyncStorage.setItem('accessToken', 'mock-expired-token');
     await AsyncStorage.setItem('refreshToken', 'mock-refresh-token');
     await AsyncStorage.setItem(
@@ -406,23 +328,289 @@ describe('AuthContext', () => {
       wrapper: createWrapper(),
     });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(result.current.isAuthenticated).toBe(true);
 
-    const { notifyUnauthorized } = require('../src/services/authService');
     await act(async () => {
+      await Promise.all([notifyUnauthorized(), notifyUnauthorized()]);
       await notifyUnauthorized();
     });
 
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('다시 로그인'),
+    );
+    expect(await AsyncStorage.getItem('recentCourseId')).toBeNull();
+    expect(await AsyncStorage.getItem('hasCompletedOnboarding')).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.user).toBeNull();
     expect(await AsyncStorage.getItem('accessToken')).toBeNull();
   });
 
-  it.each(['logout', 'reset', 'unauthorized'] as const)(
+  it.each([401, 500, 426])(
+    '복원 중 토큰 재발급이 %i이면 인증 만료일 때만 로그인 정보를 지운다',
+    async (status) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      await AsyncStorage.multiSet([
+        ['accessToken', 'session-token'],
+        ['refreshToken', 'session-refresh'],
+        ['user', JSON.stringify({ userId: 'me' })],
+        ['recentCourseId', 'course'],
+        ['hasCompletedOnboarding', 'true'],
+      ]);
+      server.use(
+        http.post('*/api/auth/refresh', () =>
+          HttpResponse.json({ status, data: null }, { status }),
+        ),
+      );
+      const { result } = await renderHook(
+        () => React.useContext(AuthContext)!,
+        {
+          wrapper: createWrapper(),
+        },
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      expect(result.current.isAuthenticated).toBe(status !== 401);
+      expect(alert).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+      expect(await AsyncStorage.getItem('refreshToken')).toBe(
+        status === 401 ? null : 'session-refresh',
+      );
+    },
+  );
+
+  it.each([
+    [401, 'SESSION_REVOKED', true, 0],
+    [401, 'ACCOUNT_WITHDRAWN', true, 0],
+    [401, undefined, true, 1],
+    [401, 'ACCESS_TOKEN_EXPIRED', false, 1],
+    [503, undefined, false, 0],
+    [0, undefined, false, 0],
+  ] as const)(
+    '백그라운드 복귀 시 세션을 한 번만 확인한다 (%i, %s)',
+    async (status, code, expired, refreshCount) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const listeners = new Set<(s: AppStateStatus) => void>();
+      jest.spyOn(AppState, 'addEventListener').mockImplementation((_, fn) => {
+        listeners.add(fn);
+        return { remove: () => listeners.delete(fn) };
+      });
+      const calls: string[] = [];
+      const refresh = jest.fn();
+      server.use(
+        http.get('*/api/users/me/language', ({ request }) => {
+          const auth = request.headers.get('authorization')!;
+          calls.push(auth);
+          if (auth === 'Bearer rotated')
+            return HttpResponse.json({ status: 200 });
+          if (!status) return HttpResponse.error();
+          return HttpResponse.json(
+            { status, data: code ? { code } : null },
+            { status },
+          );
+        }),
+        http.post('*/api/auth/refresh', () => {
+          refresh();
+          return code === 'ACCESS_TOKEN_EXPIRED'
+            ? HttpResponse.json({
+                status: 200,
+                data: { accessToken: 'rotated', refreshToken: 'new' },
+              })
+            : HttpResponse.json({ status: 401, data: null }, { status: 401 });
+        }),
+      );
+      const { result } = await renderHook(
+        () => React.useContext(AuthContext)!,
+        {
+          wrapper: createWrapper(),
+        },
+      );
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      function resume() {
+        for (const listener of listeners) {
+          listener('background');
+          listener('inactive');
+          listener('active');
+        }
+      }
+      await act(async () => {
+        resume();
+      });
+      await act(async () => {
+        await result.current.loginWithGoogle('code');
+      });
+      expect(calls).toEqual([]);
+      await act(async () => {
+        resume();
+        resume();
+      });
+      await waitFor(() => {
+        expect(calls).toEqual(
+          code === 'ACCESS_TOKEN_EXPIRED'
+            ? ['Bearer mock-access-token', 'Bearer rotated']
+            : ['Bearer mock-access-token'],
+        );
+        expect(result.current.isAuthenticated).toBe(!expired);
+      });
+      expect(refresh).toHaveBeenCalledTimes(refreshCount);
+      expect(alert).toHaveBeenCalledTimes(expired ? 1 : 0);
+      expect(await AsyncStorage.getItem('accessToken')).toBe(
+        expired
+          ? null
+          : code === 'ACCESS_TOKEN_EXPIRED'
+            ? 'rotated'
+            : 'mock-access-token',
+      );
+    },
+  );
+
+  it('앱 시작 중 만료된 세션을 늦은 갱신 응답으로 복구하지 않는다', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    await AsyncStorage.multiSet([
+      ['accessToken', 'startup-token'],
+      ['refreshToken', 'startup-refresh'],
+      ['user', JSON.stringify({ userId: 'me' })],
+    ]);
+    server.use(
+      http.post('*/api/auth/refresh', async () => {
+        await notifyUnauthorized();
+        return HttpResponse.json({
+          status: 200,
+          message: '토큰 재발급 성공',
+          data: { accessToken: 'late-token', refreshToken: 'late-refresh' },
+        });
+      }),
+    );
+    const { result } = await renderHook(() => React.useContext(AuthContext)!, {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.user).toBeNull();
+    expect(await AsyncStorage.getItem('refreshToken')).toBeNull();
+  });
+
+  it('전체 기기 로그아웃 후 같은 계정으로 새 세션을 시작할 수 있다', async () => {
+    const { result } = await renderHook(() => React.useContext(AuthContext)!, {
+      wrapper: createWrapper(),
+    });
+    await act(async () => {
+      await result.current.loginWithGoogle('first-code');
+    });
+    const userId = result.current.user?.userId;
+    await act(async () => {
+      await result.current.logout('all');
+    });
+    expect(result.current.isAuthenticated).toBe(false);
+    await act(async () => {
+      await result.current.loginWithGoogle('new-code');
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.user?.userId).toBe(userId);
+    expect(await AsyncStorage.getItem('accessToken')).toBe('mock-access-token');
+    expect(await AsyncStorage.getItem('refreshToken')).toBe(
+      'mock-refresh-token',
+    );
+  });
+
+  it('이전 로그아웃의 늦은 성공 응답이 새 계정을 종료하지 않는다', async () => {
+    const { result } = await renderHook(() => React.useContext(AuthContext)!, {
+      wrapper: createWrapper(),
+    });
+    await act(async () => {
+      await result.current.loginWithGoogle('mock-code');
+    });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const respond = jest.fn(async () => {
+      await pending;
+      return HttpResponse.json({ status: 200, data: null });
+    });
+    server.use(http.post('*/api/auth/logout-all', respond));
+    let oldLogout!: Promise<void>;
+    await act(async () => {
+      oldLogout = result.current.logout('all');
+    });
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await result.current.loginWithApple({ code: 'new-account' });
+      finish();
+      await expect(oldLogout).rejects.toMatchObject({ name: 'AbortError' });
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.user?.provider).toBe('apple');
+    expect(await AsyncStorage.getItem('accessToken')).toBe(
+      'mock-apple-access-token',
+    );
+  });
+
+  it('현재 기기 로그아웃에 늦게 도착한 401이 새 토큰을 지우지 않는다', async () => {
+    const { result } = await renderHook(() => React.useContext(AuthContext)!, {
+      wrapper: createWrapper(),
+    });
+    await act(async () => {
+      await result.current.loginWithGoogle('mock-code');
+    });
+    server.use(
+      http.post('*/api/auth/logout', async () => {
+        await AsyncStorage.multiSet([
+          ['accessToken', 'new-session'],
+          ['refreshToken', 'new-refresh'],
+        ]);
+        return HttpResponse.json({ status: 401, data: null }, { status: 401 });
+      }),
+    );
+    await act(async () => {
+      await expect(result.current.logout()).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(await AsyncStorage.getItem('accessToken')).toBe('new-session');
+    expect(await AsyncStorage.getItem('refreshToken')).toBe('new-refresh');
+  });
+
+  it('전체 기기 로그아웃 중 갱신 서버가 응답하지 않아도 개인 쿼리와 로그인을 유지한다', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { gcTime: Infinity } },
+    });
+    const { result, unmount } = await renderHook(
+      () => React.useContext(AuthContext)!,
+      {
+        wrapper: createWrapper(client),
+      },
+    );
+    await act(async () => {
+      await result.current.loginWithGoogle('mock-code');
+    });
+    client.setQueryData(['courses'], ['내 여행 코스']);
+    server.use(
+      http.post('*/api/auth/logout-all', () =>
+        HttpResponse.json({ status: 401, data: null }, { status: 401 }),
+      ),
+      http.post('*/api/auth/refresh', () =>
+        HttpResponse.json({ status: 500, data: null }, { status: 500 }),
+      ),
+    );
+    await act(async () => {
+      await expect(result.current.logout('all')).rejects.toMatchObject({
+        status: 500,
+      });
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.user?.displayName).toBe('최고민수');
+    expect(await AsyncStorage.getItem('refreshToken')).toBe(
+      'mock-refresh-token',
+    );
+    expect(client.getQueryData(['courses'])).toEqual(['내 여행 코스']);
+    await unmount();
+    client.clear();
+  });
+
+  it.each(['logout', 'logout-all', 'reset', 'unauthorized'] as const)(
     '%s clears private queries and discards late results while preserving public destinations',
     async (action) => {
       const client = new QueryClient({
@@ -452,13 +640,16 @@ describe('AuthContext', () => {
 
       await act(async () => {
         if (action === 'logout') await result.current.logout();
+        else if (action === 'logout-all') await result.current.logout('all');
         else if (action === 'reset') await result.current.resetAuthState?.();
         else {
-          const { notifyUnauthorized } = require('../src/services/authService');
           await notifyUnauthorized();
         }
       });
 
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(result.current.user).toBeNull();
+      expect(await AsyncStorage.getItem('refreshToken')).toBeNull();
       expect(client.getQueryData(['tasteProfile', 'me'])).toBeUndefined();
       expect(client.getQueryData(['courses'])).toBeUndefined();
       expect(client.getQueryData(['destination-countries', 'api'])).toEqual([

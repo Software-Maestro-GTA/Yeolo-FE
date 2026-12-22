@@ -1,0 +1,376 @@
+/* 내 취향 · 사진 분석은 앱에서, 웹에서는 저장된 결과만 표시합니다. */
+.taste {
+  flex: 1;
+  padding: 0 0 clamp(56px, 7vw, 96px);
+  background:
+    linear-gradient(transparent, white 680px),
+    radial-gradient(ellipse at 80% 0, #cfe8ff, transparent 63%),
+    linear-gradient(110deg, #f3f9ff, #e6f4ff);
+}
+.taste .site-container {
+  max-width: 1080px;
+}
+.taste :is(h1, h2, h3) {
+  line-height: 1.3;
+  letter-spacing: -0.045em;
+  font-weight: 700;
+}
+.taste h1 {
+  font-size: clamp(32px, 3.6vw, 48px);
+}
+.taste p {
+  color: var(--muted);
+  line-height: 1.65;
+}
+.taste-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 12px 24px;
+  font-weight: 600;
+  color: var(--white);
+  background: var(--action-blue);
+  border-radius: 16px;
+  transition: background 0.16s;
+}
+.taste-action:hover {
+  background: var(--blue-ink);
+}
+.taste-action svg {
+  flex-shrink: 0;
+}
+.taste button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.taste-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 56px 4%;
+  min-height: 440px;
+}
+.taste-intro p {
+  font-size: clamp(16px, 1.65vw, 19px);
+  margin: 16px 0 28px;
+}
+.taste-photos {
+  position: relative;
+  width: min(48%, 440px);
+  aspect-ratio: 1.46;
+  flex-shrink: 0;
+}
+.taste-photos div {
+  position: absolute;
+  width: 53%;
+  aspect-ratio: 0.9;
+  background: var(--white);
+  padding: 2% 2% 7%;
+  border-radius: 6%;
+  box-shadow: 0 12px 34px -9px #355e8c4f;
+}
+.taste-photos div:first-child {
+  top: 5%;
+  left: 6%;
+  transform: rotate(-12deg);
+}
+.taste-photos div:nth-child(2) {
+  top: 12%;
+  right: 8%;
+  transform: rotate(11deg);
+}
+.taste-photos div img {
+  padding: inherit;
+  border-radius: 6%;
+  object-fit: cover;
+}
+.taste-photos > img {
+  position: absolute;
+  width: 36%;
+  right: -6%;
+  bottom: -7%;
+  filter: drop-shadow(0 8px 8px #244c782d);
+}
+.taste-title,
+.taste-title button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.taste-title {
+  justify-content: space-between;
+  padding: 48px 0 24px;
+}
+.taste-title button {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.taste-title button:hover {
+  color: var(--blue-ink);
+}
+.taste-ticket,
+.taste-download {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--card-border);
+  background: var(--white);
+  box-shadow: var(--shadow-card);
+}
+.taste-ticket {
+  display: grid;
+  --ticket-padding: clamp(24px, 3vw, 40px);
+}
+.taste-split {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+.taste-summary {
+  padding: var(--ticket-padding);
+  align-self: center;
+}
+.taste-summary h2 {
+  font-size: clamp(22px, 2.2vw, 28px);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.taste-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.taste-tags li {
+  padding: 6px 12px;
+  border-radius: 30px;
+  background: var(--mint-light);
+  color: var(--blue-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.taste-axes {
+  display: grid;
+  gap: 22px;
+  margin-top: 30px;
+}
+.taste-axis strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+.taste-axis > div {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.taste-axis [role='meter'] {
+  position: relative;
+  flex: 1;
+  min-width: 56px;
+  height: 9px;
+  margin-inline: 4px;
+  border-radius: 20px;
+  background: linear-gradient(90deg, var(--card-border), #a6d4ff);
+}
+.taste-axis i {
+  position: absolute;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  transform: translate(-50%, -50%);
+  background: var(--action-blue);
+  border-radius: 50%;
+  border: 3px solid var(--white);
+  box-shadow: 0 1px 5px #224e8566;
+}
+.taste-city {
+  position: relative;
+  padding: var(--ticket-padding);
+  display: flex;
+  flex-direction: column;
+  border-left: 2px dashed var(--card-border);
+}
+.taste-city::before,
+.taste-city::after {
+  content: '';
+  position: absolute;
+  left: -15px;
+  width: 28px;
+  height: 14px;
+  background: var(--bg-soft);
+  border: 1px solid var(--card-border);
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+}
+.taste-city::before {
+  top: -1px;
+}
+.taste-city::after {
+  bottom: -1px;
+  transform: rotate(180deg);
+}
+.taste-cover {
+  position: relative;
+  aspect-ratio: 2.15;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--bg-soft);
+}
+.taste-cover img {
+  object-fit: cover;
+}
+.taste-map img {
+  object-fit: contain;
+}
+.taste-city .taste-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--blue-ink);
+  margin-top: 18px;
+}
+.taste-city h3 {
+  margin: 4px 0 8px;
+  font-size: 24px;
+}
+.taste-city p:last-of-type {
+  margin-bottom: 22px;
+}
+.taste-city .taste-action {
+  margin-top: auto;
+}
+.taste-download {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 32px 24px 20px;
+}
+.taste-ticket + .taste-download {
+  margin-top: 32px;
+}
+.taste-download h2 {
+  font-size: clamp(20px, 2vw, 24px);
+}
+.taste-download p {
+  margin-top: 8px;
+  font-size: 15px;
+}
+.taste-download .store-buttons {
+  margin-left: auto;
+  flex-wrap: nowrap;
+}
+@media (max-width: 980px) {
+  .taste-download {
+    gap: 14px;
+    padding: 22px;
+  }
+  .taste-download .store-button {
+    padding-inline: 12px;
+    gap: 7px;
+  }
+  .taste-download img {
+    width: 96px;
+  }
+}
+@media (max-width: 800px) {
+  .taste-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .taste-city {
+    border-top: 2px dashed var(--card-border);
+    border-left: 0;
+  }
+  .taste-city::before,
+  .taste-city::after {
+    top: -8px;
+    bottom: auto;
+  }
+  .taste-city::before {
+    left: -8px;
+    transform: rotate(-90deg);
+  }
+  .taste-city::after {
+    left: auto;
+    right: -8px;
+    transform: rotate(90deg);
+  }
+  .taste-download img {
+    display: none;
+  }
+  .taste-intro {
+    min-height: 370px;
+    padding-inline: 0;
+  }
+}
+@media (max-width: 700px) {
+  .taste-intro {
+    flex-direction: column-reverse;
+    gap: 32px;
+    padding: 36px 0;
+    text-align: center;
+  }
+  .taste-photos {
+    width: min(76%, 290px);
+  }
+  .taste-intro p {
+    margin: 10px 0 20px;
+    font-size: 15px;
+  }
+  .taste-title {
+    padding: 28px 0 18px;
+  }
+  .taste-title h1 {
+    font-size: 28px;
+  }
+  .taste-title button {
+    font-size: 13px;
+  }
+  .taste-ticket {
+    --ticket-padding: 22px;
+  }
+  .taste-summary h2 {
+    font-size: 20px;
+  }
+  .taste-axis strong {
+    font-size: 16px;
+  }
+  .taste-tags {
+    gap: 6px;
+  }
+  .taste-tags li {
+    font-size: 13px;
+    padding: 5px 9px;
+  }
+  .taste-ticket + .taste-download {
+    margin-top: 20px;
+  }
+  .taste-download {
+    flex-direction: column;
+    text-align: center;
+    padding: 24px 14px;
+  }
+  .taste-download p {
+    font-size: 14px;
+  }
+  .taste-download .store-buttons {
+    margin: 4px auto 0;
+    width: min(100%, 320px);
+    gap: 8px;
+  }
+  .taste-download .store-button {
+    flex: 1;
+    padding: 8px 4px;
+    min-height: 48px;
+    gap: 5px;
+    text-align: left;
+  }
+  .taste-download .store-button strong {
+    font-size: 13px;
+  }
+  .taste-download .store-symbol {
+    width: 18px;
+  }
+}

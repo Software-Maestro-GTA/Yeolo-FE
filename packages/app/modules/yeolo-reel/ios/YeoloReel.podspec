@@ -11,7 +11,6 @@ Pod::Spec.new do |s|
   s.source = { :path => '.' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
-  s.dependency 'GoogleMaps', '9.4.0'
   s.frameworks = 'AVFoundation', 'AVKit', 'UIKit', 'Photos', 'ImageIO'
   s.source_files = '**/*.swift'
   s.exclude_files = 'Tests/**/*'

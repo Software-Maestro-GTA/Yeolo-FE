@@ -9,6 +9,7 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import { logEvent } from '@react-native-firebase/analytics';
 import { MyRealTripError } from '@yeolo/common';
 import * as commonApi from '@yeolo/common';
+import { appAnalyticsTracker } from '../src/analytics/firebaseTracker';
 import { BookingScreen } from '../src/screens/BookingScreen';
 import {
   layoutDestinationCountries,
@@ -137,6 +138,30 @@ test.each(['context', 'picker'])(
     );
   },
 );
+
+test('예약 화면에서 키보드 검색으로 여행지를 고르면 검색한 국가와 도시가 입력된다', async () => {
+  jest.spyOn(commonApi, 'fetchCountriesApi').mockResolvedValue({
+    status: 200,
+    message: 'ok',
+    data: { countries: [{ countryName: '일본' }] },
+  });
+  const search = jest.spyOn(commonApi, 'searchLocationsApi').mockResolvedValue({
+    status: 200,
+    message: 'ok',
+    data: {
+      results: [{ countryName: '일본', cities: [{ cityName: '도쿄' }] }],
+    },
+  });
+  const ui = await render(<BookingScreen kind='ticket' onBack={jest.fn()} />);
+  await fireEvent(ui.getByLabelText(S.KEYWORD), 'pressIn');
+  const input = ui.getByTestId('destination-search');
+  await fireEvent.changeText(input, '도쿄');
+  expect(search).not.toHaveBeenCalled();
+  await fireEvent(input, 'submitEditing');
+  await fireEvent.press(await ui.findByText('일본 · 도쿄'));
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(ui.getByLabelText(S.KEYWORD).props.value).toBe('일본  |  도쿄');
+});
 
 test.each(['pressIn', 'focus'])(
   '투어·티켓 입력창 %s로 공통 국가·도시 선택창을 열고 선택한 도시로 검색한다',
@@ -280,6 +305,32 @@ test('장소 검색 → 상품 선택 → 생성한 제휴 링크만 연다', as
     ],
     ['booking_product_selected', entry],
     ['booking_partner_opened', { ...entry, link_type: 'product' }],
+  ]);
+});
+
+test('예약 검색과 제휴 링크 생성 중 계정이 바뀌면 이전 요청의 결과를 새 계정에 기록하지 않는다', async () => {
+  jest.spyOn(myRealTrip, 'searchTicketPage').mockImplementation(async () => {
+    await appAnalyticsTracker.setUserId('new-session');
+    return ticketPage([product]);
+  });
+  jest.spyOn(myRealTrip, 'createLink').mockImplementation(async () => {
+    await appAnalyticsTracker.setUserId(null);
+    return 'https://myrealt.rip/ticket';
+  });
+  const ui = await render(
+    <BookingScreen
+      kind='ticket'
+      context={{ keyword: '제주' }}
+      onBack={jest.fn()}
+    />,
+  );
+  await fireEvent.press(ui.getByTestId('booking-search'));
+  await fireEvent.press(await ui.findByText(product.itemName));
+  await waitFor(() => expect(Linking.openURL).toHaveBeenCalledTimes(1));
+  expect(bookingEvents().map(([name]) => name)).toEqual([
+    'booking_open',
+    'booking_search_started',
+    'booking_product_selected',
   ]);
 });
 

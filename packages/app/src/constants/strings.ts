@@ -1,12 +1,20 @@
 /**
  * @file strings.ts
- * @description Centralized UI string constants for UI v2 and legacy fallbacks.
+ * @description Centralized UI strings for app screens, session guidance and legacy fallbacks.
  */
 
 /**
  * UI Latest Design String Constants (Extracted from Figma UI)
  */
 export const UI_STRINGS = {
+  FIRST_COURSE_REVIEW: {
+    TITLE: '첫 여행 코스는 어떠셨나요?',
+    MESSAGE:
+      'Play 스토어에서 여로에 별점과 후기를 남겨 주세요. 보내 주신 의견을 바탕으로 코스 추천을 개선할게요.',
+    OPEN_STORE: 'Play 스토어로 이동',
+    SKIP: '건너뛰기',
+    ERROR: '스토어를 열지 못했어요. 다시 시도해 주세요.',
+  },
   APP_UPDATE: {
     TITLE: '앱 업데이트가 필요해요',
     MESSAGE:
@@ -84,6 +92,8 @@ export const UI_STRINGS = {
     APPLE_LOGIN_FAIL_DEFAULT:
       'Apple 로그인에 실패했습니다. 다시 시도해 주세요.',
     LOGIN_ERROR_TITLE: '로그인 오류',
+    SESSION_EXPIRED: '로그인이 만료됐어요',
+    LOGIN_AGAIN: '계속하려면 다시 로그인해 주세요.',
   },
   HOME: {
     RECOMMENDED_TITLE: '추천 여행 코스',
@@ -262,6 +272,10 @@ export const UI_STRINGS = {
     INSIGHTS_TITLE: '실시간 분석 데이터',
     INSIGHTS_BADGE: '수집 중',
     DEFAULT_INSIGHT_MESSAGE: '실시간 가공 데이터를 처리하고 있습니다.',
+    RECONNECTING: '진행 중인 취향 분석에 다시 연결하고 있어요.',
+    ALREADY_RUNNING:
+      '이번에 선택한 사진은 추가하지 않고 기존 분석을 이어서 보여드려요.',
+    SESSION_CHANGED: '로그인 상태가 바뀌었어요. 다시 시도해 주세요.',
     ERROR_CARD_TITLE: '사진 분석 오류',
     PERMISSION_ERROR:
       '사진 보관함 접근 권한이 필요합니다.\n\n취향 분석을 이용하시려면 기기 [설정 > 여로 > 사진]에서 접근 권한을 허용해 주세요.',
@@ -389,7 +403,10 @@ export const UI_STRINGS = {
     BOTTOM_DESC_2: 'AI가 여로를 그리고 있어요.',
     ERROR_TITLE: '코스 생성 중 오류가 발생했습니다',
     RETURN_TO_CREATE_BTN: '여행 코스 생성 화면으로',
+    SESSION_CHANGED: '로그인 상태가 바뀌었어요. 다시 시도해 주세요.',
     BACKGROUND_CHANNEL: '여행 코스 생성',
+    ALREADY_RUNNING:
+      '이번에 입력한 조건은 적용되지 않아요. 기존 코스 생성을 이어서 보여드려요.',
     BACKGROUND_TITLE: '여행 코스를 생성하고 있어요',
     BACKGROUND_MESSAGE: '다른 앱을 사용하는 동안에도 코스를 만들고 있어요.',
     BACKGROUND_UNAVAILABLE:
@@ -418,10 +435,6 @@ export const UI_STRINGS = {
     TOTAL_BUDGET_VALUE: '₩78,000',
     BOTTOM_SHARE_BUTTON: '친구에게 코스 공유하기',
     SHARE_COURSE_BUTTON: '친구에게 코스 공유하기',
-    FREE_TRANSIT: '교통비 무료',
-    FREE_WALKING: '도보 무료',
-    SEPARATE_TRANSIT_COST: '교통비 별도',
-    MINUTES_SUFFIX: '분 소요',
     NO_INFO: '정보 없음',
     ERROR_TITLE: '코스 상세 조회 오류',
     BOOKING_ERROR_TITLE: '오류',
@@ -434,7 +447,6 @@ export const UI_STRINGS = {
     SHARE_FAIL_DEFAULT: '공유 링크를 생성하지 못했습니다.',
     DEFAULT_COURSE_TITLE: '여행 코스',
     DEFAULT_STAY_TIME: '60분 소요',
-    RECOMMENDED_ROUTE_TIP: '가장 효율적인 추천 동선으로 연결된 구간입니다.',
   },
 
   COURSE_LIST: {
@@ -473,8 +485,14 @@ export const UI_STRINGS = {
     LOGOUT_LINK: '로그아웃',
     WITHDRAW_LINK: '탈퇴하기',
     LOGOUT: '로그아웃',
+    LOGOUT_ALL: '전체 기기 로그아웃',
     WITHDRAW: '회원 탈퇴',
-    LOGOUT_CONFIRM: '로그아웃하시겠습니까?',
+    LOGOUT_CONFIRM: '이 기기에서만 로그아웃할까요?',
+    LOGOUT_ALL_CONFIRM:
+      '이 기기를 포함한 모든 기기와 브라우저에서 로그아웃할까요?\n저장한 코스와 취향 정보는 유지돼요.',
+    LOGOUT_PENDING: '로그아웃 중…',
+    LOGOUT_FAILED: '로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.',
+    LOGOUT_RETRY: '다시 시도',
     WITHDRAW_NOTICE: '정말 탈퇴하시겠습니까?',
     LOGOUT_DESC: '로그아웃 시 세션이 종료됩니다.',
     WITHDRAW_CONFIRM: '탈퇴 시 모든 데이터가 삭제되며 복구할 수 없습니다.',

@@ -1,7 +1,9 @@
 /**
  * @file auth.ts
- * @description Shared authentication types and interfaces across Web and Mobile (API-AUTH-1~4).
+ * @description Shared authentication types and interfaces across Web and Mobile (API-AUTH-1~5).
  */
+
+export type ClientPlatform = 'ios' | 'android' | 'web';
 
 export interface User {
   userId: string;
@@ -63,10 +65,6 @@ export interface RefreshTokenResponse {
     accessToken: string;
     refreshToken: string;
   };
-}
-
-export interface LogoutRequest {
-  refreshToken?: string;
 }
 
 export interface LogoutResponse {

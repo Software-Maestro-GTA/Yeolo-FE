@@ -1,6 +1,6 @@
 /**
  * @file ProfileScreen.tsx
- * @description UI v3 profile, support and official social links with existing account logout and withdrawal actions.
+ * @description UI v3 profile, support links, current and all-device logout, and account withdrawal.
  * @domain DOM-3
  */
 import ChevronSvg from '../../assets/figma/profile/chevron.svg';
@@ -18,7 +18,7 @@ import {
   Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { logger } from '@yeolo/common';
+import { ApiError, logger } from '@yeolo/common';
 import { AuthContext, useBackground } from '../context';
 import { palette, theme } from '../theme/colors';
 import { UI_STRINGS, APP_CONFIG } from '../constants';
@@ -26,7 +26,7 @@ import { clearLocalSession, openCustomerSupportMail } from '../services';
 import { TermsModal, ProfileConfirmModal } from '../components/profile';
 import {
   useWithdrawMutation,
-  useLogoutMutation,
+  type LogoutScope,
 } from '../hooks/queries/useAuthMutations';
 import { HOME_PROFILE_UI as S } from '../constants/homeProfileUiStrings';
 import { FigmaAsset } from '../components/common/FigmaAsset';
@@ -70,61 +70,35 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const displayName = user?.displayName || '';
   const email = user?.email || '';
   const avatarUrl =
-    (user as any)?.photoUrl || (user as any)?.profileImageUrl || undefined;
+    user?.profileImageUrl || (user as { photoUrl?: string } | null)?.photoUrl;
 
   const [showTermsModal, setShowTermsModal] = React.useState<boolean>(false);
   const [termsModalType, setTermsModalType] = React.useState<
     'service' | 'privacy'
   >('service');
 
-  const [confirmModalConfig, setConfirmModalConfig] = React.useState<{
-    visible: boolean;
-    title: string;
-    description?: string;
-    confirmText: string;
-    onConfirm: () => void;
-  }>({
-    visible: false,
-    title: '',
-    description: '',
-    confirmText: '',
-    onConfirm: () => {},
-  });
-
+  const [action, setAction] = React.useState<LogoutScope | 'withdraw' | null>(
+    null,
+  );
+  const [submitting, setSubmitting] = React.useState(false);
+  const [logoutFailed, setLogoutFailed] = React.useState(false);
+  const submittingRef = useRef(false);
   const withdrawMutation = useWithdrawMutation();
-  const logoutMutation = useLogoutMutation();
 
-  const clearSessionAndRedirect = async () => {
-    await clearLocalSession();
-    if (isMounted.current) {
-      setShowTermsModal(false);
-      setConfirmModalConfig((prev) => ({ ...prev, visible: false }));
+  const handleLogout = (scope: LogoutScope) => {
+    if (scope === 'all') {
+      trackButtonClick('btn_profile_logout_all', 'Logout All Devices Click');
+    } else {
+      trackButtonClick('btn_profile_logout', 'Logout Click');
     }
-    onNavigateToLogin?.();
+    setLogoutFailed(false);
+    setAction(scope);
   };
 
-  const executeLogout = async () => {
-    try {
-      await logoutMutation.mutateAsync();
-    } catch (err) {
-      logger.error('Logout mutation failed:', err);
-    } finally {
-      if (auth?.logout) {
-        await auth.logout();
-      }
-      await clearSessionAndRedirect();
-    }
-  };
-
-  const handleLogout = () => {
-    trackButtonClick('btn_profile_logout', 'Logout Click');
-    setConfirmModalConfig({
-      visible: true,
-      title: UI_STRINGS.PROFILE.LOGOUT,
-      description: UI_STRINGS.PROFILE.LOGOUT_CONFIRM,
-      confirmText: UI_STRINGS.PROFILE.LOGOUT_CONFIRM_BTN,
-      onConfirm: executeLogout,
-    });
+  const handleWithdraw = () => {
+    trackButtonClick('btn_profile_withdraw', 'Withdraw Click');
+    setLogoutFailed(false);
+    setAction('withdraw');
   };
 
   const handleConfirmWithdraw = async () => {
@@ -136,25 +110,67 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     } catch (err) {
       logger.error('Withdraw mutation failed:', err);
     } finally {
-      if (auth?.resetAuthState) {
-        await auth.resetAuthState();
-      } else if (auth?.logout) {
-        await auth.logout();
-      }
-      await clearSessionAndRedirect();
+      if (auth?.resetAuthState) await auth.resetAuthState();
+      else await clearLocalSession();
     }
   };
 
-  const handleWithdraw = () => {
-    trackButtonClick('btn_profile_withdraw', 'Withdraw Click');
-    setConfirmModalConfig({
-      visible: true,
-      title: UI_STRINGS.PROFILE.WITHDRAW_HEADER,
-      description: UI_STRINGS.PROFILE.WITHDRAW_ALERT_DESC,
-      confirmText: UI_STRINGS.PROFILE.WITHDRAW_ACTION_BTN,
-      onConfirm: handleConfirmWithdraw,
-    });
+  const confirmAction = async () => {
+    if (!action || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setLogoutFailed(false);
+    try {
+      if (action === 'withdraw') {
+        await handleConfirmWithdraw();
+      } else {
+        if (!auth) return;
+        await auth.logout(action);
+      }
+      if (isMounted.current) {
+        setAction(null);
+        onNavigateToLogin?.();
+      }
+    } catch (error) {
+      if (!isMounted.current) return;
+      if (
+        (error instanceof ApiError &&
+          (error.status === 401 || error.status === 426)) ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        // The root session and app update handlers provide the corresponding guidance.
+        setAction(null);
+      } else {
+        setLogoutFailed(true);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (isMounted.current) setSubmitting(false);
+    }
   };
+
+  const confirmation =
+    action === 'withdraw'
+      ? {
+          title: UI_STRINGS.PROFILE.WITHDRAW_HEADER,
+          description: UI_STRINGS.PROFILE.WITHDRAW_ALERT_DESC,
+          confirmText: UI_STRINGS.PROFILE.WITHDRAW_ACTION_BTN,
+        }
+      : {
+          title:
+            action === 'all'
+              ? UI_STRINGS.PROFILE.LOGOUT_ALL
+              : UI_STRINGS.PROFILE.LOGOUT,
+          description:
+            action === 'all'
+              ? UI_STRINGS.PROFILE.LOGOUT_ALL_CONFIRM
+              : UI_STRINGS.PROFILE.LOGOUT_CONFIRM,
+          confirmText: submitting
+            ? UI_STRINGS.PROFILE.LOGOUT_PENDING
+            : logoutFailed
+              ? UI_STRINGS.PROFILE.LOGOUT_RETRY
+              : UI_STRINGS.PROFILE.LOGOUT_CONFIRM_BTN,
+        };
 
   const handleOpenTerms = async (type: 'terms' | 'privacy' | 'support') => {
     if (type === 'terms') {
@@ -312,7 +328,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
         <View style={styles.settingsCard} testID='app-info-section'>
           <Text style={styles.settingsHeaderTitle}>{S.appInfo}</Text>
-          {row(UI_STRINGS.PROFILE.LOGOUT, 'btn-logout', handleLogout)}
+          {row(UI_STRINGS.PROFILE.LOGOUT, 'btn-logout', () =>
+            handleLogout('current'),
+          )}
+          {row(UI_STRINGS.PROFILE.LOGOUT_ALL, 'btn-logout-all', () =>
+            handleLogout('all'),
+          )}
           {row(S.withdraw, 'btn-withdraw', handleWithdraw)}
         </View>
       </ScrollView>
@@ -326,15 +347,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       {/* Confirmation Bottom Sheet Modal */}
       <ProfileConfirmModal
-        visible={confirmModalConfig.visible}
-        title={confirmModalConfig.title}
-        description={confirmModalConfig.description}
-        confirmText={confirmModalConfig.confirmText}
-        onClose={() =>
-          setConfirmModalConfig((prev) => ({ ...prev, visible: false }))
+        {...confirmation}
+        visible={action !== null}
+        pending={submitting}
+        errorMessage={
+          logoutFailed ? UI_STRINGS.PROFILE.LOGOUT_FAILED : undefined
         }
+        onClose={() => setAction(null)}
         onConfirm={() => {
-          confirmModalConfig.onConfirm();
+          void confirmAction();
         }}
       />
     </View>

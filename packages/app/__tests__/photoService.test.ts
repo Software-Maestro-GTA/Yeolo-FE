@@ -198,24 +198,27 @@ describe('representative photo collection', () => {
     await expect(fetchPhotosWithExifData()).rejects.toThrow(/위치와 시간/);
   });
 
-  it('caps oversized requested payloads at 100 and covers all 12 periods', async () => {
-    mockAssets = Array.from({ length: 360 }, (_, i) =>
-      asset(`day-${i}`, 1 + i, 37 + (i % 5) * 0.01),
-    );
-    const result = await fetchPhotosWithExifData(1000);
-    expect(result).toHaveLength(100);
-    expect(result.every((a) => a.timezone === 'UTC')).toBe(true);
-    for (const q of mockQueries) {
-      expect(
-        result.some(
-          (a) =>
-            Date.parse(a.capturedAt) >= q.start &&
-            Date.parse(a.capturedAt) < q.end,
-        ),
-      ).toBe(true);
-    }
-    expect(mockQueries).toHaveLength(12);
-  });
+  it.each([undefined, 1000])(
+    'caps photo metadata at 20 across all 12 periods with a requested limit of %s',
+    async (limit) => {
+      mockAssets = Array.from({ length: 360 }, (_, i) =>
+        asset(`day-${i}`, 1 + i, 37 + (i % 5) * 0.01),
+      );
+      const result = await fetchPhotosWithExifData(limit);
+      expect(result).toHaveLength(20);
+      expect(result.every((a) => a.timezone === 'UTC')).toBe(true);
+      for (const q of mockQueries) {
+        expect(
+          result.some(
+            (a) =>
+              Date.parse(a.capturedAt) >= q.start &&
+              Date.parse(a.capturedAt) < q.end,
+          ),
+        ).toBe(true);
+      }
+      expect(mockQueries).toHaveLength(12);
+    },
+  );
 
   it('includes exactly the lookback boundary and now without duplicate period boundaries', async () => {
     mockAssets.push(asset('cutoff', 365), asset('now', 0));

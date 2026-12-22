@@ -374,6 +374,7 @@ export const handlers = [
                 {
                   day: 1,
                   date: '2026-08-01',
+                  mapImageUrl: 'https://maps.test/day-1.png',
                   memo: '1일차: 함덕 해변 & 감성 카페 & 아르떼뮤지엄',
                   stops: [
                     {
@@ -383,19 +384,11 @@ export const handlers = [
                       memo: '탁 트인 에메랄드빛 바다 산책',
                       reason: '에메랄드빛 바다 풍경과 산책로 추천',
                       place: {
-                        googlePlaceId: 'place-1',
+                        placeId: 'place-1',
                         placeName: '함덕 해수욕장',
                         category: '해변',
-                        latitude: 33.5434,
-                        longitude: 126.6692,
                       },
-                      transportToNext: {
-                        type: 'transit',
-                        distance: 15000,
-                        minutes: 30,
-                        cost: 0,
-                        memo: '대중교통 이동',
-                      },
+                      cost: 0,
                     },
                     {
                       sequence: 2,
@@ -404,19 +397,11 @@ export const handlers = [
                       memo: '시그니처 제주 우도 땅콩 라떼',
                       reason: '바다 전망 오션뷰 카페 추천',
                       place: {
-                        googlePlaceId: 'place-2',
+                        placeId: 'place-2',
                         placeName: '카페 델문도',
                         category: '카페',
-                        latitude: 33.5436,
-                        longitude: 126.6695,
                       },
-                      transportToNext: {
-                        type: 'driving',
-                        distance: 25000,
-                        minutes: 40,
-                        cost: 15000,
-                        memo: '렌터카 이동',
-                      },
+                      cost: 15000,
                     },
                     {
                       sequence: 3,
@@ -425,25 +410,18 @@ export const handlers = [
                       memo: '몰입형 몰디브 미디어아트 관람',
                       reason: '감성 실내 전시 및 사진 촬영 추천',
                       place: {
-                        googlePlaceId: 'place-3',
+                        placeId: 'place-3',
                         placeName: '아르떼뮤지엄 제주',
                         category: '미술관',
-                        latitude: 33.3963,
-                        longitude: 126.3556,
                       },
-                      transportToNext: {
-                        type: 'none',
-                        distance: null,
-                        minutes: null,
-                        cost: 17000,
-                        memo: null,
-                      },
+                      cost: 17000,
                     },
                   ],
                 },
                 {
                   day: 2,
                   date: '2026-08-02',
+                  mapImageUrl: null,
                   memo: '2일차: 비자림 숲길 힐링 & 제주 전복 맛집',
                   stops: [
                     {
@@ -453,19 +431,11 @@ export const handlers = [
                       memo: '천년의 숲 피톤치드 산책',
                       reason: '자연 휴양 숲길 산책로',
                       place: {
-                        googlePlaceId: 'place-4',
+                        placeId: 'place-4',
                         placeName: '비자림',
                         category: '관광',
-                        latitude: 33.4912,
-                        longitude: 126.8114,
                       },
-                      transportToNext: {
-                        type: 'driving',
-                        distance: 12000,
-                        minutes: 20,
-                        cost: 4000,
-                        memo: '차량 이동',
-                      },
+                      cost: 4000,
                     },
                     {
                       sequence: 2,
@@ -474,19 +444,11 @@ export const handlers = [
                       memo: '전복돌솥밥과 고등어 구이',
                       reason: '해안가 싱싱한 전복요리 맛집',
                       place: {
-                        googlePlaceId: 'place-5',
+                        placeId: 'place-5',
                         placeName: '명진전복',
                         category: '관광',
-                        latitude: 33.5317,
-                        longitude: 126.8528,
                       },
-                      transportToNext: {
-                        type: 'none',
-                        distance: null,
-                        minutes: null,
-                        cost: 30000,
-                        memo: null,
-                      },
+                      cost: 30000,
                     },
                   ],
                 },

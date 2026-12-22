@@ -1,10 +1,10 @@
 /**
  * @file course.ts
- * @description Course API with cancellable SSE generation, distinct connection failures and terminal server outcomes, plus detail, list, and delete requests (API-COURSE-1~4).
+ * @description Course generation and reconnection streams (API-COURSE-1 and API-JOB-2), plus course detail, list, and delete requests.
  */
 import { createHttpClient } from './kyClient';
-import { parseServerSentEvents } from 'parse-sse';
-import { ApiError } from './errors';
+import { ApiError, JobStreamTerminalError } from './errors';
+import { createJobSubscription, streamJobEvents } from './jobStream';
 import { logger } from '../utils/logger';
 import type {
   CourseCreateRequest,
@@ -23,6 +23,7 @@ export interface CourseStreamCallbacks {
 
 export interface CourseStreamOptions {
   signal?: AbortSignal;
+  jobId?: string;
 }
 
 export type CourseStreamErrorReason =
@@ -39,142 +40,147 @@ export class CourseStreamError extends ApiError {
   }
 }
 
+const COURSE_STREAM_FAILURE_MESSAGE = '여행 코스 생성에 실패했습니다.';
+
+async function readCourseStream(
+  request: (signal: AbortSignal) => Promise<Response>,
+  callbacks: CourseStreamCallbacks | undefined,
+  signal: AbortSignal | undefined,
+  responseFormat: 'legacy-course' | 'subscription',
+): Promise<string> {
+  const events = streamJobEvents(request, {
+    signal,
+    responseFormat,
+    failureMessage:
+      responseFormat === 'subscription'
+        ? '여행 코스 생성에 다시 연결할 수 없습니다.'
+        : '국가, 도시, 일정, 예산 등 필수 여행 조건을 확인해주세요.',
+    timeoutMessage: '여행 코스 생성 응답이 지연되고 있어요.',
+    connectionError: (status, message) =>
+      new CourseStreamError(status, message, 'connection_lost'),
+  });
+
+  for await (const { type, data } of events) {
+    if (
+      type === 'progress' &&
+      typeof data.step === 'string' &&
+      typeof data.message === 'string'
+    ) {
+      try {
+        callbacks?.onProgress?.({ step: data.step, message: data.message });
+      } catch (error) {
+        logger.warn('[CourseAPI] Course progress callback failed:', error);
+      }
+    }
+    if (type === 'error') {
+      throw new JobStreamTerminalError(
+        data.status || 500,
+        data.message || COURSE_STREAM_FAILURE_MESSAGE,
+      );
+    }
+    if (type === 'complete') {
+      const courseId = data.data?.courseId;
+      if (
+        data.status !== 200 ||
+        typeof courseId !== 'string' ||
+        !courseId.trim()
+      ) {
+        throw new JobStreamTerminalError(
+          data.status && data.status !== 200 ? data.status : 500,
+          data.message || COURSE_STREAM_FAILURE_MESSAGE,
+        );
+      }
+      try {
+        callbacks?.onComplete?.({
+          status: 200,
+          message: data.message || '여행 코스 생성 성공',
+          data: { courseId },
+        });
+      } catch (error) {
+        logger.warn('[CourseAPI] Course completion callback failed:', error);
+      }
+      return courseId;
+    }
+  }
+
+  throw new CourseStreamError(
+    400,
+    '여행 코스 생성 중 Course ID를 수신하지 못했습니다.',
+    'connection_lost',
+  );
+}
+
 /**
- * Sends POST /api/courses and handles SSE progress, complete, and error events (API-COURSE-1).
- *
+ * Starts a course generation stream (API-COURSE-1).
  * @param apiUrl Base backend URL
  * @param accessToken User JWT access token
- * @param payload Course creation parameters (destinationCountry, destinationCity, startDate, totalDays, budget)
- * @param callbacks Event callbacks for progress and complete
- * @param options Optional cancellation signal owned by the generation task
- * @returns Generated courseId string
- * @throws ApiError with the server status and message when generation fails.
+ * @param payload Course creation parameters
+ * @param callbacks Event listeners for progress and completion
+ * @param options Optional owner cancellation and job ID sent as Idempotency-Key
+ * @returns The generated course ID
+ * @throws ApiError for rejection and CourseStreamError for connection loss
  */
-export async function createCourseStreamApi(
+export function createCourseStreamApi(
   apiUrl: string,
   accessToken: string,
   payload: CourseCreateRequest,
   callbacks?: CourseStreamCallbacks,
   options?: CourseStreamOptions,
 ): Promise<string> {
-  let courseId: string | undefined;
+  logger.info(
+    '[CourseAPI] createCourseStreamApi request:',
+    payload.destinationCity,
+  );
+  const client = createHttpClient(apiUrl, { timeout: false, retry: 0 });
+  return readCourseStream(
+    (signal) =>
+      client.post('api/courses', {
+        json: {
+          destinationCountry: payload.destinationCountry,
+          destinationCity: payload.destinationCity,
+          startDate: payload.startDate,
+          totalDays: payload.totalDays,
+          budget: payload.budget,
+        },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          ...(options?.jobId ? { 'Idempotency-Key': options.jobId } : {}),
+        },
+        signal,
+      }),
+    callbacks,
+    options?.signal,
+    'legacy-course',
+  );
+}
 
-  try {
-    logger.info(
-      '[CourseAPI] createCourseStreamApi request:',
-      payload.destinationCity,
-    );
-    const client = createHttpClient(apiUrl);
-    const response = await client.post('api/courses', {
-      json: {
-        destinationCountry: payload.destinationCountry,
-        destinationCity: payload.destinationCity,
-        startDate: payload.startDate,
-        totalDays: payload.totalDays,
-        budget: payload.budget,
-      },
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      timeout: false,
-      signal: options?.signal ?? null,
-    });
-
-    const contentType = response.headers.get('content-type') || '';
-
-    // If response is standard JSON (e.g., error response or mock/test environment without stream headers)
-    if (!response.ok || contentType.includes('application/json')) {
-      const json = (await response.json().catch(() => null)) as {
-        status?: number;
-        message?: string;
-        data?: { courseId?: string } | null;
-      } | null;
-
-      if (response.status === 200 && json?.data?.courseId) {
-        courseId = json.data.courseId;
-        callbacks?.onComplete?.({
-          status: 200,
-          message: json.message || '여행 코스 생성 성공',
-          data: { courseId: json.data.courseId },
-        });
-        return courseId;
-      } else {
-        throw new ApiError(
-          json?.status || response.status || 400,
-          json?.message ||
-            '국가, 도시, 일정, 예산 등 필수 여행 조건을 확인해주세요.',
-        );
-      }
-    }
-
-    // Process SSE stream
-    for await (const event of parseServerSentEvents(response)) {
-      if (!event.data) continue;
-
-      try {
-        const parsed = JSON.parse(event.data);
-        if (event.type === 'progress') {
-          callbacks?.onProgress?.(parsed as CourseProgressEvent);
-        } else if (event.type === 'error') {
-          throw new ApiError(
-            parsed.status || 500,
-            parsed.message || '여행 코스 생성에 실패했습니다.',
-          );
-        } else if (event.type === 'complete') {
-          if (!parsed.data?.courseId || parsed.status !== 200) {
-            throw new ApiError(
-              parsed.status || 500,
-              parsed.message || '여행 코스 생성에 실패했습니다.',
-            );
-          }
-          courseId = parsed.data.courseId;
-          callbacks?.onComplete?.(parsed as CourseCompleteEvent);
-          break;
-        }
-      } catch (jsonError) {
-        if (jsonError instanceof ApiError) throw jsonError;
-        logger.error(
-          '[CourseAPI] Error parsing SSE event in course generation:',
-          jsonError,
-        );
-      }
-    }
-  } catch (error: any) {
-    // Closing a terminal stream must never turn an already completed course into a failure.
-    if (courseId) return courseId;
-    logger.error('[CourseAPI] createCourseStreamApi error:', error);
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    if (error?.response) {
-      let status = 400;
-      let message = '국가, 도시, 일정, 예산 등 필수 여행 조건을 확인해주세요.';
-      try {
-        status = error.response.status;
-        const json = await error.response.json();
-        if (json?.message) message = json.message;
-      } catch (_) {
-        // Fallback message
-      }
-      throw new ApiError(status, message);
-    }
-    throw new CourseStreamError(
-      500,
-      error?.message || '네트워크 오류가 발생했습니다.',
-      'connection_lost',
-    );
-  }
-
-  if (!courseId) {
-    logger.error('[CourseAPI] Course generation finished without courseId');
-    throw new CourseStreamError(
-      400,
-      '여행 코스 생성 중 Course ID를 수신하지 못했습니다.',
-      'connection_lost',
-    );
-  }
-
-  return courseId;
+/**
+ * Subscribes to a course generation job identified by the original Idempotency-Key (API-JOB-2).
+ * @param apiUrl Base backend URL
+ * @param accessToken User JWT access token
+ * @param jobId UUID sent when starting generation
+ * @param callbacks Event listeners for progress and completion
+ * @param options Optional owner cancellation signal
+ * @returns The generated course ID, including a replayed completion
+ * @throws ApiError for rejection and CourseStreamError for connection loss
+ */
+export function reconnectCourseGenerationStream(
+  apiUrl: string,
+  accessToken: string,
+  jobId: string,
+  callbacks?: CourseStreamCallbacks,
+  options?: Pick<CourseStreamOptions, 'signal'>,
+): Promise<string> {
+  return readCourseStream(
+    createJobSubscription(
+      apiUrl,
+      accessToken,
+      `api/courses/generation/${encodeURIComponent(jobId)}/events`,
+    ),
+    callbacks,
+    options?.signal,
+    'subscription',
+  );
 }
 
 /**

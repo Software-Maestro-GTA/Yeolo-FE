@@ -47,7 +47,16 @@ const queryClient = new QueryClient({
     onError: handleGlobalApiError,
   }),
   mutationCache: new MutationCache({
-    onError: handleGlobalApiError,
+    onError: (error, _variables, _result, mutation) => {
+      if (
+        mutation.meta?.preserveSessionOnForbidden &&
+        error instanceof ApiError &&
+        error.status === 403
+      ) {
+        return;
+      }
+      handleGlobalApiError(error);
+    },
   }),
   defaultOptions: {
     queries: {
