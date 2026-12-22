@@ -10,7 +10,16 @@ import { InviteCard } from '@/components/Invite/InviteCard';
 import { InviteErrorState } from '@/components/Invite/InviteErrorState';
 import { DeepLinkBridge } from '@/components/Invite/DeepLinkBridge';
 import { StoreDownloadCTA } from '@/components/Invite/StoreDownloadCTA';
-import type { ShareLinkDetailResponseData } from '@yeolo/common';
+import {
+  getShareLinkApi,
+  type ShareLinkDetailResponseData,
+} from '@yeolo/common';
+import InvitePage, { generateMetadata } from '@/app/invite/[shareToken]/page';
+
+jest.mock('@yeolo/common', () => ({
+  ...jest.requireActual('@yeolo/common'),
+  getShareLinkApi: jest.fn(),
+}));
 
 describe('InviteCard Component', () => {
   const mockData: ShareLinkDetailResponseData = {
@@ -28,6 +37,35 @@ describe('InviteCard Component', () => {
     },
     expiresAt: '2026-09-10T00:00:00.000Z',
   };
+
+  const params = Promise.resolve({ shareToken: 'shared-course' });
+
+  it('유효한 초대는 공유 미리보기를 유지하면서 검색 색인과 구조화 데이터에서 제외한다', async () => {
+    jest.mocked(getShareLinkApi).mockResolvedValue(mockData);
+    const metadata = await generateMetadata({ params });
+    expect(metadata.robots).toMatchObject({ index: false });
+    expect(metadata.alternates?.canonical).toBeUndefined();
+    expect(metadata.openGraph?.title).toContain(mockData.course.title);
+    expect(metadata.twitter?.title).toContain(mockData.inviter.displayName);
+    const { container } = render(await InvitePage({ params }));
+    expect(
+      container.querySelector('script[type="application/ld+json"]'),
+    ).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      mockData.course.title,
+    );
+  });
+
+  it.each([404, 410, 500])(
+    '초대 조회 실패(%i)도 검색에서 제외하고 기본 미리보기를 제공한다',
+    async (status) => {
+      jest.mocked(getShareLinkApi).mockRejectedValueOnce({ status });
+      const metadata = await generateMetadata({ params });
+      expect(metadata.robots).toMatchObject({ index: false });
+      expect(metadata.openGraph?.title).toBe('여행 코스 초대 | 여로 (Yeolo)');
+      expect(metadata.twitter?.title).toBe(metadata.openGraph?.title);
+    },
+  );
 
   it('renders course information and inviter profile correctly', () => {
     render(<InviteCard data={mockData} />);
