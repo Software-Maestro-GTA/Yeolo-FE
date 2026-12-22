@@ -104,6 +104,31 @@ it('내 취향을 고정된 화면 이름으로만 집계한다', async () => {
   });
 });
 
+it('공개 추천 코스만 구분하고 이전 해시 링크와 새 주소를 한 번만 집계한다', async () => {
+  choices.saveAnalyticsConsent('granted');
+  for (const path of [
+    '/?utm_source=naver#example/jeju',
+    '/itineraries/jeju-3-days',
+    '/destinations?city=private',
+    '/itineraries/kyoto-2-days#private',
+    '/itineraries/private-2-days',
+  ]) {
+    history.replaceState(null, '', path);
+    analytics.syncAnalyticsPage();
+  }
+  await waitFor(() => expect(mockLog).toHaveBeenCalledTimes(4));
+  const pages = mockLog.mock.calls.map((row) => row[2]);
+  expect(pages.map((page) => page.page_location)).toEqual([
+    location.origin + '/itineraries/jeju-3-days?utm_source=naver',
+    location.origin + '/destinations',
+    location.origin + '/itineraries/kyoto-2-days',
+    location.origin + '/other',
+  ]);
+  expect(pages[1].page_title).toBe('여행지 탐색');
+  expect(pages[2].page_title).toContain('교토');
+  expect(JSON.stringify(pages)).not.toContain('private');
+});
+
 it('유입 출처와 캠페인은 유지하고 공유 토큰, 쿼리, 제목, 검색 조건은 제거한다', async () => {
   jest
     .spyOn(document, 'referrer', 'get')

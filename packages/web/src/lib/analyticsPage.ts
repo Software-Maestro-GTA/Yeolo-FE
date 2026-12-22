@@ -2,8 +2,14 @@
  * @file analyticsPage.ts
  * @description URL의 초대 토큰·일정·코스 ID와 동적 문서 제목을 제외하고 GA4용 화면 정보를 만듭니다.
  */
-const titles = {
+import { examples, legacyExample } from '@/components/Planner/examples';
+
+const titles: Record<string, string> = {
   '/': '여행 코스 만들기',
+  '/destinations': '여행지 탐색',
+  ...Object.fromEntries(
+    examples.map((item) => [item.path, `${item.destinationCity} 추천 코스`]),
+  ),
   '/course': '코스 상세',
   '/example': '추천 코스',
   '/my-courses': '내 코스',
@@ -18,17 +24,17 @@ const titles = {
   '/other': '기타',
 };
 
-function pagePath(): keyof typeof titles {
+function pagePath(): string {
   const { pathname, hash } = window.location;
   if (pathname === '/') {
     if (hash.startsWith('#course/')) return '/course';
-    if (hash.startsWith('#example/')) return '/example';
+    // 예전 공유 링크에서 새 공개 주소로 이동할 때도 화면 조회는 한 번만 집계합니다.
+    if (hash.startsWith('#example/'))
+      return legacyExample(hash)?.path ?? '/example';
     if (hash === '#my-courses') return '/my-courses';
   }
   if (pathname.startsWith('/invite/')) return '/invite';
-  return Object.hasOwn(titles, pathname)
-    ? (pathname as keyof typeof titles)
-    : '/other';
+  return Object.hasOwn(titles, pathname) ? pathname : '/other';
 }
 
 function referringSite() {
