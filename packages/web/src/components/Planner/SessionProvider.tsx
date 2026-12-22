@@ -18,6 +18,7 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { ApiError, getClientHeaders } from '@yeolo/common';
+import { clearDraft } from './trip';
 import { trackEvent } from '@/lib/analytics';
 import {
   getAnalyticsConsent,
@@ -125,6 +126,7 @@ function createSessionStore() {
     session = snapshot.session,
   ) {
     reset();
+    clearDraft();
     publish(session && { ...session, user: null, doOnboarding: false });
     if (reason !== 'other-tab') {
       try {

@@ -21,6 +21,7 @@ import {
   isAnalyticsConfigured,
 } from '@/lib/analyticsConsent';
 import { Planner } from '../Planner';
+import { initialDraft, saveForLogin, takeDraft } from '../trip';
 import { Account, SessionProvider, useSession } from '../Account';
 import { useSessionPreview } from '../SessionProvider';
 
@@ -260,6 +261,7 @@ it.each(['logout', 'expired', 'other-tab'])(
       expect(second.result.current.session?.user?.userId).toBe('owner'),
     );
     const { queryClient, signOut, expire } = first.result.current;
+    saveForLogin({ ...initialDraft, budget: 1400000 }, false);
     queryClient.setQueryData(['courses'], title);
     second.result.current.queryClient.setQueryData(['courses'], '다른 코스');
     const aborted = jest.fn();
@@ -282,6 +284,7 @@ it.each(['logout', 'expired', 'other-tab'])(
     await pending;
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(first.result.current.session?.user).toBeNull();
+    expect(takeDraft()).toBeNull();
     if (reason !== 'other-tab')
       expect(second.result.current.queryClient.getQueryData(['courses'])).toBe(
         '다른 코스',

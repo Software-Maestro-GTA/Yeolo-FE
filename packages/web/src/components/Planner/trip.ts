@@ -1,6 +1,6 @@
 /**
  * @file trip.ts
- * @description 여행 조건의 유효성을 확인하고 로그인 왕복 시 현재 탭의 입력만 복원합니다.
+ * @description 여행 조건의 유효성을 확인하고 로그인과 여행지 탐색 후 현재 탭의 입력만 복원합니다.
  */
 import {
   calculateTotalDays,
@@ -82,6 +82,16 @@ export function saveForLogin(draft: Draft, library: boolean) {
     /* 로그인이 저장소 지원에 의존하지 않도록 한다. */
   }
 }
+
+/** 이전 계정에서 작성한 조건이 다음 방문에 복원되지 않도록 합니다. */
+export function clearDraft() {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // 저장소 사용이 차단돼도 로그아웃을 진행합니다.
+  }
+}
+
 export function takeDraft(): { draft: Draft; library: boolean } | null {
   try {
     const entry = sessionStorage.getItem(key);
