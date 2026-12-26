@@ -17,7 +17,7 @@ const course = {
   ...require('../src/components/Planner/examples/jeju.json'),
   title: '측정용 제주 일정',
   userId: 'demo',
-  courseId: 'demo-trip',
+  courseId: 'fa108156-0cf9-41d9-bef9-594aa13a3bda',
 };
 const profile = {
   intro: '측정용 취향',
@@ -86,7 +86,7 @@ async function measure(browser, width) {
         counts.courses++;
         return ok({ courses: [course] });
       }
-      if (p === '/api/courses/demo-trip') {
+      if (p === '/api/courses/' + course.courseId) {
         counts.detail++;
         return ok({ course });
       }

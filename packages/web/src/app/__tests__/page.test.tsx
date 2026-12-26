@@ -3,7 +3,6 @@
  * @description UI v3 홈페이지의 주요 콘텐츠·공통 브랜드 및 본문 접근성 통합 검증
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { useRouter } from 'next/navigation';
 import HomePage from '@/app/page';
 import AboutPage from '@/app/about/page';
 import Destinations from '@/app/destinations/page';
@@ -12,10 +11,16 @@ import Itinerary, {
   generateStaticParams,
 } from '@/app/itineraries/[slug]/page';
 
+const mockRouter = { replace: jest.fn() };
 jest.mock('next/navigation', () => ({
   ...jest.requireActual('next/navigation'),
-  useRouter: jest.fn(),
+  useRouter: () => mockRouter,
 }));
+
+afterEach(() => {
+  mockRouter.replace.mockClear();
+  history.replaceState(null, '', '/');
+});
 
 const routes = [
   ['교토', 'kyoto-2-days'],
@@ -92,23 +97,29 @@ it('여행지 탐색 카드와 정적 페이지 목록은 동일한 공개 코�
   ).toEqual(urls);
 });
 
-it('기존 추천 해시 주소로 들어오면 해당 공개 페이지로 대체한다', async () => {
-  const replace = jest.fn();
-  jest.mocked(useRouter).mockReturnValue({
-    replace,
-    push: jest.fn(),
-    prefetch: jest.fn(),
-    back: jest.fn(),
-    forward: jest.fn(),
-    refresh: jest.fn(),
-  });
-  history.replaceState(null, '', '/#example/jeju');
-  try {
-    render(<HomePage />);
-    expect(replace).toHaveBeenCalledWith('/itineraries/jeju-3-days');
-  } finally {
-    history.replaceState(null, '', '/');
+const courseId = 'fa108156-0cf9-41d9-bef9-594aa13a3bda';
+
+it.each([
+  ['/#example/jeju', '/itineraries/jeju-3-days'],
+  ['/#my-courses', '/my-courses'],
+  ['/#course/' + courseId, '/courses/' + courseId],
+  [
+    '/?utm_source=mail#course/' + courseId,
+    '/courses/' + courseId + '?utm_source=mail',
+  ],
+])('기존 주소 %s로 들어오면 방문 기록을 새 경로로 대체한다', (url, path) => {
+  history.replaceState(null, '', url);
+  render(<HomePage />);
+  expect(mockRouter.replace.mock.calls).toEqual([[path]]);
+});
+
+it('홈에서 해시만 변경한 경우에도 이전 코스 주소를 처리하고 본문 앵커는 유지한다', () => {
+  render(<HomePage />);
+  for (const hash of ['#main-content', '#course/../../about', '#my-courses']) {
+    history.replaceState(null, '', '/' + hash);
+    fireEvent(window, new Event('hashchange'));
   }
+  expect(mockRouter.replace.mock.calls).toEqual([['/my-courses']]);
 });
 
 it('등록되지 않은 일정으로 임의의 코스를 공개하지 않는다', async () => {

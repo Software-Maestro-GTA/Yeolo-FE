@@ -170,6 +170,7 @@ function generationFailureReason(error: unknown) {
  * @param onUnauthorized 웹 세션이 만료됐을 때 실행할 처리기.
  * @param client 화면 전환 간 재사용하며 세션 종료 시 비워지는 브라우저 캐시.
  * @param listView 홈과 내 코스에서만 목록을 조회합니다.
+ * @param autoResume 사용자가 생성 화면을 떠난 경우 수동으로 이어서 볼 수 있습니다.
  * @returns 목록, 코스 생성 및 상세 조회 상태와 사용자 동작별 콜백.
  */
 export function useCourses(
@@ -177,6 +178,7 @@ export function useCourses(
   onUnauthorized: () => void,
   client: QueryClient,
   listView: 'home' | 'library' | null = 'home',
+  autoResume = true,
 ) {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -212,7 +214,7 @@ export function useCourses(
     refetch,
   } = useQuery({ ...listQuery(userId), enabled: false }, client);
   const loadingList = isFetching || (!!userId && !!listView && isPending);
-  // 홈과 내 코스는 같은 컴포넌트를 유지하므로 각 화면 진입 시에만 유효시간을 확인합니다.
+  // 홈과 내 코스에 진입할 때 세션에서 공유하는 목록 캐시의 유효시간을 확인합니다.
   useEffect(() => {
     if (userId && listView) void client.prefetchQuery(listQuery(userId));
   }, [client, userId, listView]);
@@ -406,21 +408,22 @@ export function useCourses(
     [run],
   );
 
+  const resumeOnEntry = !!listView && autoResume;
   useEffect(() => {
-    // 단순 새로고침은 작업을 이어가되 세션 종료 시에는 이 계정의 키를 삭제합니다.
+    // 상세 주소로 들어오면 진행 중인 다른 코스 대신 요청한 일정만 엽니다.
     if (previousJobKey.current && previousJobKey.current !== jobKey)
       writeJob(previousJobKey.current, null);
     previousJobKey.current = userId ? jobKey : null;
     pending.current = userId ? readJob(jobKey) : null;
     clearCourse();
-    if (userId) resumeCourse();
+    if (userId && resumeOnEntry) resumeCourse();
     return () => {
       detailRequest.current++;
       stream.current?.abort();
       stream.current = null;
       useCourseStore.getState().resetCourseState();
     };
-  }, [clearCourse, jobKey, resumeCourse, userId]);
+  }, [clearCourse, jobKey, resumeCourse, resumeOnEntry, userId]);
 
   return {
     courses,
@@ -443,7 +446,7 @@ export function useCourses(
     needsPreference,
     errorCode: state.errorCode,
     createCourse,
-    canResume,
+    canResume: !!listView && canResume,
     resumeCourse,
   };
 }

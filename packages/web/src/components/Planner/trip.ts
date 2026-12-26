@@ -1,6 +1,6 @@
 /**
  * @file trip.ts
- * @description 여행 조건의 유효성을 확인하고 로그인과 여행지 탐색 후 현재 탭의 입력만 복원합니다.
+ * @description 여행 조건을 검증하고 로그인과 여행지 탐색 후 현재 탭의 입력과 복귀 위치를 복원합니다.
  */
 import {
   calculateTotalDays,
@@ -74,10 +74,23 @@ export function requestFor({
     budget,
   };
 }
+
+/** @param value 주소나 저장소에서 읽은 값 @returns 코스 UUID 형식 여부 */
+export function isCourseId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value)
+  );
+}
+
 const key = 'yeolo.planner.draft';
-export function saveForLogin(draft: Draft, library: boolean) {
+export function saveForLogin(
+  draft: Draft,
+  library: boolean,
+  courseId?: string,
+) {
   try {
-    sessionStorage.setItem(key, JSON.stringify({ draft, library }));
+    sessionStorage.setItem(key, JSON.stringify({ draft, library, courseId }));
   } catch {
     /* 로그인이 저장소 지원에 의존하지 않도록 한다. */
   }
@@ -92,12 +105,16 @@ export function clearDraft() {
   }
 }
 
-export function takeDraft(): { draft: Draft; library: boolean } | null {
+export function takeDraft(): {
+  draft: Draft;
+  library: boolean;
+  courseId?: string;
+} | null {
   try {
     const entry = sessionStorage.getItem(key);
     if (!entry) return null;
     sessionStorage.removeItem(key);
-    const { draft, library } = JSON.parse(entry);
+    const { draft, library, courseId } = JSON.parse(entry);
     const { destination, start, end, budget } = draft;
     if (
       destination !== null &&
@@ -119,6 +136,7 @@ export function takeDraft(): { draft: Draft; library: boolean } | null {
             : initialDraft.budget,
       },
       library: library === true,
+      ...(library === true && isCourseId(courseId) ? { courseId } : {}),
     };
   } catch {
     return null;

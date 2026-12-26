@@ -26,6 +26,11 @@ import { Account, SessionProvider, useSession } from '../Account';
 import { useSessionPreview } from '../SessionProvider';
 
 jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
+const mockRouter = { replace: jest.fn(), push: jest.fn() };
+jest.mock('next/navigation', () => ({
+  ...jest.requireActual('next/navigation'),
+  useRouter: () => mockRouter,
+}));
 jest.mock('@/lib/analyticsConsent', () => ({
   getAnalyticsConsent: jest.fn(() => 'granted'),
   isAnalyticsConfigured: jest.fn(() => true),
@@ -96,6 +101,8 @@ beforeAll(() => {
 afterEach(() => {
   server.resetHandlers();
   calls.mockClear();
+  mockRouter.replace.mockClear();
+  mockRouter.push.mockClear();
   jest.mocked(trackEvent).mockClear();
   jest.mocked(getAnalyticsConsent).mockReturnValue('granted');
   jest.mocked(isAnalyticsConfigured).mockReturnValue(true);
@@ -374,7 +381,7 @@ it('다른 탭의 계정으로 바뀌면 이전 캐시와 지연된 만료 처�
   expect(window.localStorage.getItem('yeolo.session.logout')).toBeNull();
 });
 
-async function beginLogin(method: 'google' | 'apple') {
+async function beginLogin(method: 'google' | 'apple', courseId?: string) {
   server.use(
     http.get(
       session,
@@ -387,7 +394,7 @@ async function beginLogin(method: 'google' | 'apple') {
       { once: true },
     ),
   );
-  const ui = render(<Planner />);
+  const ui = render(<Planner courseId={courseId} />);
   fireEvent.click(await ui.findByRole('button', { name: '로그인' }));
   const link = await ui.findByRole('link', { name: /시작하기/ });
   window.addEventListener('click', (event) => event.preventDefault(), {
@@ -396,6 +403,68 @@ async function beginLogin(method: 'google' | 'apple') {
   fireEvent.click(link);
   ui.unmount();
 }
+
+it('개인 코스에서 로그인하면 선택했던 상세 주소로 복귀한다', async () => {
+  const id = 'fa108156-0cf9-41d9-bef9-594aa13a3bda';
+  await beginLogin('google', id);
+  history.replaceState(null, '', '/?login=success');
+  render(
+    <StrictMode>
+      <Planner />
+    </StrictMode>,
+  );
+  expect(mockRouter.replace.mock.calls).toEqual([['/courses/' + id]]);
+  expect(takeDraft()).toBeNull();
+});
+
+it('내 코스 로그인 실패 안내는 홈을 거쳐 복귀한 목록에서 표시한다', async () => {
+  server.use(
+    http.get(session, () =>
+      HttpResponse.json({ user: null, providers: ['google'] }),
+    ),
+  );
+  saveForLogin(initialDraft, true);
+  history.replaceState(null, '', '/?login=error');
+  const ui = render(<Planner />, { wrapper: SessionProvider });
+  expect(mockRouter.replace.mock.calls).toEqual([['/my-courses']]);
+  ui.rerender(<Planner key='library' library />);
+  await ui.findByRole('link', { name: '구글로 시작하기' });
+  expect(ui.getByRole('alert').textContent).toContain(
+    '로그인을 완료하지 못했어요',
+  );
+});
+
+it('Strict Mode에서도 로그인 전 선택한 여행지를 유지한다', async () => {
+  saveForLogin(
+    { ...initialDraft, destination: { country: '일본', city: '도쿄' } },
+    false,
+  );
+  const ui = render(
+    <StrictMode>
+      <SessionProvider>
+        <Planner />
+      </SessionProvider>
+    </StrictMode>,
+  );
+  await ui.findByText(title);
+  expect(ui.getByRole('button', { name: /여행지.*일본.*도쿄/ })).toBeTruthy();
+});
+
+it('목록에서 로그아웃한 경우 홈에서도 서버 연결 실패 안내를 표시한다', async () => {
+  server.use(
+    http.post(session + '/logout', () =>
+      HttpResponse.json({ status: 502, data: null }, { status: 502 }),
+    ),
+  );
+  const ui = render(<Planner library />, { wrapper: SessionProvider });
+  fireEvent.click(await ui.findByRole('button', { name: '내 계정' }));
+  fireEvent.click(ui.getByRole('button', { name: '로그아웃' }));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/'));
+  ui.rerender(<Planner key='home' />);
+  expect((await ui.findByRole('alert')).textContent).toContain(
+    '브라우저에서 로그아웃',
+  );
+});
 
 it('내 취향 로그인은 취향 결과 조회를 안내하고 같은 페이지로 복귀하도록 요청한다', async () => {
   server.use(

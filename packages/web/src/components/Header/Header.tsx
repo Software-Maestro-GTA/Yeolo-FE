@@ -60,7 +60,7 @@ export function Header({
     },
     {
       label: '내 코스',
-      href: '/#my-courses',
+      href: '/my-courses',
       current: active === 'library',
       action: onLibrary,
     },

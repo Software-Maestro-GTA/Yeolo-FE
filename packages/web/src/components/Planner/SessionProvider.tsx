@@ -18,7 +18,7 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { ApiError, getClientHeaders } from '@yeolo/common';
-import { clearDraft } from './trip';
+import { clearDraft, initialDraft } from './trip';
 import { trackEvent } from '@/lib/analytics';
 import {
   getAnalyticsConsent,
@@ -88,6 +88,14 @@ type Snapshot = { session: Session | null; failed: boolean };
 
 /** @returns 현재 레이아웃에만 속하는 세션과 쿼리 캐시 */
 function createSessionStore() {
+  // 플래너 페이지가 바뀌어도 현재 탭에서만 여행 조건과 상세 진입 위치를 유지합니다.
+  const planner = {
+    draft: initialDraft,
+    entry: null as { courseId: string; library: boolean } | null,
+    promptLogin: false,
+    message: '',
+    paused: false,
+  };
   const queryClient = new QueryClient({
     // 화면을 떠난 뒤 도착한 401도 해당 세션에서 처리합니다.
     queryCache: new QueryCache({
@@ -126,6 +134,11 @@ function createSessionStore() {
     session = snapshot.session,
   ) {
     reset();
+    planner.draft = initialDraft;
+    planner.entry = null;
+    planner.promptLogin = false;
+    planner.message = '';
+    planner.paused = false;
     clearDraft();
     publish(session && { ...session, user: null, doOnboarding: false });
     if (reason !== 'other-tab') {
@@ -203,12 +216,10 @@ function createSessionStore() {
     }
     document.addEventListener('visibilitychange', revalidate);
     window.addEventListener('pageshow', restored);
-    window.addEventListener('hashchange', checkIfStale);
     window.addEventListener('storage', sync);
     return () => {
       document.removeEventListener('visibilitychange', revalidate);
       window.removeEventListener('pageshow', restored);
-      window.removeEventListener('hashchange', checkIfStale);
       window.removeEventListener('storage', sync);
       reset();
     };
@@ -216,6 +227,7 @@ function createSessionStore() {
 
   return {
     queryClient,
+    planner,
     mount,
     getSnapshot: () => snapshot,
     subscribe(notify: () => void) {

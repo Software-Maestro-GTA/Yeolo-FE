@@ -3,7 +3,7 @@
  * @description 웹 홈에서 여행 조건, 계정, 코스 생성과 보관함, 추천 코스 탐색을 연결합니다.
  */
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Header } from '@/components/Header';
@@ -16,30 +16,25 @@ import { Suggestions, SavedCourses } from './Collection';
 import { examples, legacyExample } from './examples';
 import { Account, Preference, useSession } from './Account';
 import { Icon } from './controls';
-import { initialDraft, requestFor, takeDraft, saveForLogin } from './trip';
+import {
+  initialDraft,
+  isCourseId,
+  requestFor,
+  takeDraft,
+  saveForLogin,
+} from './trip';
 import './planner.css';
 
-// History API writes do not fire hashchange for the page-view listener.
-function updatePlannerHistory(route: string, action: 'push' | 'replace') {
-  const previous = location.hash;
-  const href = route ? '#' + route : '/';
-  if (action === 'replace') history.replaceState(null, '', href);
-  else history.pushState({ plannerEntry: true }, '', href);
-  if (location.hash !== previous)
-    window.dispatchEvent(new window.Event('hashchange'));
+function coursePath(id: string) {
+  return '/courses/' + encodeURIComponent(id);
 }
 
-// 이전 해시로 열었던 북마크도 같은 일정의 대표 주소로 이동합니다.
-function LegacyExample({ path }: { path: string }) {
-  const router = useRouter();
-  useEffect(() => {
-    router.replace(path);
-  }, [router, path]);
-  return (
-    <p className='plan-empty' role='status'>
-      추천 코스를 열고 있어요…
-    </p>
-  );
+// 프래그먼트는 서버가 받을 수 없으므로 기존 북마크는 홈에서만 변환합니다.
+function legacyPath(hash: string) {
+  if (hash === '#my-courses') return '/my-courses';
+  const id = hash.startsWith('#course/') ? hash.slice(8) : '';
+  if (isCourseId(id)) return coursePath(id);
+  return legacyExample(hash)?.path;
 }
 
 function Generating({
@@ -95,12 +90,20 @@ function Generating({
   );
 }
 
-/** @returns 로그인 없이 조건을 탐색하고 인증 후 생성한 일정을 다시 열 수 있는 웹 플래너 */
-export function Planner() {
+/** @param props 목록 여부 또는 상세 코스 UUID @returns 홈, 내 코스 또는 개인 코스 상세 */
+export function Planner({
+  library = false,
+  courseId: requested,
+}: {
+  library?: boolean;
+  courseId?: string;
+}) {
+  const router = useRouter();
+  const isHome = !library && !requested;
+  const [redirecting, setRedirecting] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const [draft, setDraft] = useState(initialDraft);
   const [dialog, setDialog] = useState<'account' | 'preference' | null>(null);
-  const [route, setRoute] = useState<string | null>(null);
-  const [fromLibrary, setFromLibrary] = useState(false);
   const [formVersion, setFormVersion] = useState(0);
   const resetForm = useCallback(() => {
     setDraft(initialDraft);
@@ -111,84 +114,138 @@ export function Planner() {
     setDialog('account');
   }, [resetForm]);
   const auth = useSession(promptLogin);
-  const { expire, setMessage } = auth;
+  const { expire, setMessage, planner } = auth;
   const user = auth.session?.user;
-  const library = route === 'my-courses';
-  const requested = route?.startsWith('course/') ? route.slice(7) : '';
-  const sample = legacyExample('#' + route);
+  const [autoResume] = useState(() => !planner.paused);
   const courses = useCourses(
     user?.userId ?? null,
     expire,
     auth.queryClient,
-    route === null || sample || requested ? null : library ? 'library' : 'home',
+    redirecting || requested ? null : library ? 'library' : 'home',
+    autoResume,
   );
   const { clearCourse, openCourse, course } = courses;
-  function navigate(next: string) {
-    if (next !== route) updatePlannerHistory(next, 'push');
-    setRoute(next);
-    window.scrollTo({ top: 0, behavior: 'instant' });
-  }
   function keepDraft() {
     saveForLogin(draft, false);
   }
   function home() {
-    clearCourse();
+    if (courses.generating) planner.paused = true;
     setDialog(null);
-    navigate('');
+    if (!isHome) router.push('/');
+    else {
+      clearCourse();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
   }
   function openAccount() {
     setMessage('');
     setDialog('account');
   }
   function myCourses() {
-    clearCourse();
-    if (auth.session && !user) openAccount();
-    navigate('my-courses');
+    if (courses.generating) planner.paused = true;
+    if (library) {
+      clearCourse();
+      if (auth.session && !user) openAccount();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      return;
+    }
+    if (isHome) planner.draft = draft;
+    planner.promptLogin = !!auth.session && !user;
+    router.push('/my-courses');
   }
   function backFromCourse() {
-    if (history.state?.plannerEntry) history.back();
-    else myCourses();
+    if (planner.entry?.courseId === requested) router.back();
+    else router.replace('/my-courses');
   }
+  const showCourse = useCallback(
+    (id: string) => {
+      if (isHome) planner.draft = draft;
+      planner.entry = { courseId: id, library };
+      router.push(coursePath(id));
+    },
+    [draft, isHome, library, planner, router],
+  );
+
   useEffect(() => {
+    if (!signedOut) return;
+    planner.message = auth.message;
+    router.push('/');
+  }, [signedOut, auth.message, planner, router]);
+
+  const initialized = useRef(false);
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
+    if (planner.message) {
+      setMessage(planner.message);
+      planner.message = '';
+    }
+    if (planner.promptLogin) {
+      setDialog('account');
+      planner.promptLogin = false;
+    }
+    if (!isHome) return;
     const restored = takeDraft();
     const params = new URLSearchParams(location.search);
     const example = examples.find(
       (item) => item.courseId === params.get('destination'),
     );
+    if (restored) planner.draft = restored.draft;
     if (example) {
-      setDraft({
-        ...(restored?.draft ?? initialDraft),
+      planner.draft = {
+        ...planner.draft,
         destination: {
           country: example.destinationCountry,
           city: example.destinationCity,
         },
-      });
+      };
       params.delete('destination');
-      const query = params.toString();
-      history.replaceState(
-        history.state,
-        '',
-        '/' + (query ? '?' + query : '') + location.hash,
-      );
-    } else if (restored) setDraft(restored.draft);
+    }
+    setDraft(planner.draft);
     const login = params.get('login');
     if (login === 'success' || login === 'error' || login === 'cancelled')
-      updatePlannerHistory('', 'replace');
+      params.delete('login');
+    const query = params.size ? '?' + params.toString() : '';
+    const target =
+      legacyPath(location.hash) ??
+      (restored?.courseId
+        ? coursePath(restored.courseId)
+        : restored?.library
+          ? '/my-courses'
+          : null);
+    const loginError = '로그인을 완료하지 못했어요. 다시 시도해 주세요.';
+    if (target) {
+      planner.entry = null;
+      if (login === 'error') {
+        planner.message = loginError;
+        planner.promptLogin = true;
+      }
+      setRedirecting(true);
+      router.replace(target + query);
+      return;
+    }
     if (login === 'error') {
-      setMessage('로그인을 완료하지 못했어요. 다시 시도해 주세요.');
+      setMessage(loginError);
       setDialog('account');
     }
-    if (restored?.library) updatePlannerHistory('my-courses', 'replace');
-    setRoute(location.hash.slice(1));
-    function sync() {
-      if (location.hash === '#main-content') return;
-      clearCourse();
-      setDialog(null);
-      setRoute(location.hash.slice(1));
+    if (location.search !== query) {
+      history.replaceState(history.state, '', '/' + query + location.hash);
     }
-    window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
-  }, [clearCourse, setMessage]);
+  }, [isHome, planner, router, setMessage]);
+
+  useEffect(() => {
+    if (!isHome) return;
+    function syncHash() {
+      if (location.pathname !== '/') return;
+      const path = legacyPath(location.hash);
+      if (!path) return;
+      planner.entry = null;
+      setRedirecting(true);
+      router.replace(path + location.search);
+    }
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [isHome, planner, router]);
   useEffect(() => {
     if (
       requested &&
@@ -209,12 +266,8 @@ export function Planner() {
     openCourse,
   ]);
   useEffect(() => {
-    if (course && requested !== course.courseId) {
-      const next = 'course/' + course.courseId;
-      updatePlannerHistory(next, 'push');
-      setRoute(next);
-    }
-  }, [course, requested]);
+    if (course && !requested && !redirecting) showCourse(course.courseId);
+  }, [course, requested, redirecting, showCourse]);
   function submit(registered = false) {
     const payload = requestFor(draft);
     if (!payload) return;
@@ -230,7 +283,7 @@ export function Planner() {
       return;
     }
     setDialog(null);
-    setFromLibrary(false);
+    planner.paused = false;
     window.scrollTo({ top: 0, behavior: 'instant' });
     courses.createCourse(payload);
   }
@@ -239,11 +292,7 @@ export function Planner() {
       all={all}
       items={courses.courses}
       prefetch={courses.prefetchCourse}
-      select={(id) => {
-        setFromLibrary(all);
-        void openCourse(id);
-        navigate('course/' + id);
-      }}
+      select={showCourse}
       showAll={myCourses}
       loading={courses.loadingList || (!auth.session && !auth.failed)}
       message={courses.listError}
@@ -267,7 +316,12 @@ export function Planner() {
             다시 불러오기
           </button>
         ) : courses.canResume ? (
-          <button type='button' onClick={courses.resumeCourse}>
+          <button
+            type='button'
+            onClick={() => {
+              planner.paused = false;
+              courses.resumeCourse();
+            }}>
             이어서 보기
           </button>
         ) : null}
@@ -281,7 +335,14 @@ export function Planner() {
   return (
     <>
       <Header
-        active={library || (requested && fromLibrary) ? 'library' : 'home'}
+        active={
+          isHome ||
+          (requested &&
+            planner.entry?.courseId === requested &&
+            !planner.entry.library)
+            ? 'home'
+            : 'library'
+        }
         signedIn={user ? true : auth.session ? false : undefined}
         sessionFailed={auth.failed}
         onAccount={openAccount}
@@ -297,21 +358,24 @@ export function Planner() {
             </button>
           </div>
         )}
-        {courses.generating ? (
+        {redirecting ? (
+          <p className='plan-empty' role='status'>
+            코스를 열고 있어요…
+          </p>
+        ) : courses.generating ? (
           <Generating
             progress={courses.progress}
             conditionsIgnored={courses.conditionsIgnored}
             onBack={home}
           />
-        ) : sample ? (
-          <LegacyExample path={sample.path} />
         ) : courses.loadingDetail ||
+          (course && !requested) ||
           (requested && user && !course && !alert) ? (
           <div className='plan-empty' role='status'>
             여행 일정을 불러오고 있어요…
             <span className='plan-progress' aria-hidden='true' />
           </div>
-        ) : course && user ? (
+        ) : course && requested && user ? (
           <CourseResult
             course={course}
             onBack={backFromCourse}
@@ -386,14 +450,17 @@ export function Planner() {
       {dialog === 'account' && (
         <Account
           auth={auth}
-          onLogin={() => saveForLogin(draft, library || !!requested)}
+          onLogin={() =>
+            saveForLogin(isHome ? draft : planner.draft, !isHome, requested)
+          }
           onClose={() => {
             setMessage('');
             close();
           }}
           onSignOut={() => {
             resetForm();
-            home();
+            close();
+            if (!isHome) setSignedOut(true);
           }}
         />
       )}

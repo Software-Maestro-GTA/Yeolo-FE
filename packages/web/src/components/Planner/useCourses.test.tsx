@@ -15,12 +15,18 @@ import { JSDOM } from 'jsdom';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { trackEvent } from '@/lib/analytics';
+import { SessionProvider } from './SessionProvider';
 import { SavedCourses } from './Collection';
 import { Planner } from './Planner';
 import { initialDraft, saveForLogin } from './trip';
 import { useCourses } from './useCourses';
 
 jest.mock('@/lib/analytics', () => ({ trackEvent: jest.fn() }));
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
+jest.mock('next/navigation', () => ({
+  ...jest.requireActual('next/navigation'),
+  useRouter: () => mockRouter,
+}));
 
 const tracked = jest.mocked(trackEvent);
 const generationFunnel = [
@@ -79,6 +85,7 @@ const server = setupServer(
 const dom = new JSDOM('', { url: origin });
 const client = new QueryClient();
 beforeAll(() => {
+  dom.window.scrollTo = jest.fn();
   Object.assign(dom.window.HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.open = true;
@@ -100,7 +107,8 @@ beforeAll(() => {
 });
 afterEach(() => {
   client.clear();
-  tracked.mockClear();
+  jest.clearAllMocks();
+  history.replaceState(null, '', '/');
   server.resetHandlers();
   window.sessionStorage.clear();
 });
@@ -305,7 +313,7 @@ function alreadyRunning() {
   );
 }
 
-it('로그인 후 보관함과 진행 중이던 코스가 열릴 때 각각 경로 변경을 알린다', async () => {
+function mockPlannerSession() {
   server.use(
     http.get(origin + '/api/session', () =>
       HttpResponse.json({
@@ -317,21 +325,112 @@ it('로그인 후 보관함과 진행 중이던 코스가 열릴 때 각각 경�
     http.get(origin + '/api/locations/countries', () =>
       HttpResponse.json({ status: 200, data: { countries: [] } }),
     ),
+  );
+}
+
+it('로그인 후 보관함 주소로 복귀하고 진행 중이던 코스가 완성되면 상세로 이동한다', async () => {
+  mockPlannerSession();
+  server.use(
     http.get(api + '/generation/' + jobId + '/events', () => stream(complete)),
   );
   saveForLogin(initialDraft, true);
   sessionStorage.setItem('yeolo.course.job.owner', jobId);
-  const routes: string[] = [];
-  const changed = () => routes.push(location.hash);
-  window.addEventListener('hashchange', changed);
-  try {
-    const ui = render(<Planner />);
-    await ui.findByRole('heading', { name: course.title });
-    expect(routes).toEqual(['#my-courses', '#course/' + courseId]);
-  } finally {
-    window.removeEventListener('hashchange', changed);
-    history.replaceState(null, '', '/');
-  }
+  const ui = render(<Planner />, { wrapper: SessionProvider });
+  expect(mockRouter.replace.mock.calls).toEqual([['/my-courses']]);
+  ui.rerender(<Planner key='library' library />);
+  await waitFor(() =>
+    expect(mockRouter.push.mock.calls).toEqual([['/courses/' + courseId]]),
+  );
+  ui.rerender(<Planner key='detail' courseId={courseId} />);
+  await ui.findByRole('heading', { name: course.title });
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+});
+
+it('홈 → 내 코스 → 상세를 열고 돌아오면 여행 조건이 유지된다', async () => {
+  mockPlannerSession();
+  const ui = render(<Planner />, { wrapper: SessionProvider });
+  fireEvent.click(ui.getByRole('button', { name: '도쿄' }));
+  fireEvent.click(await ui.findByRole('button', { name: '전체 보기' }));
+  expect(mockRouter.push).toHaveBeenCalledWith('/my-courses');
+  ui.rerender(<Planner key='library' library />);
+  await ui.findByRole('heading', { name: '내 코스' });
+  fireEvent.click(await ui.findByText(summary.title));
+  expect(mockRouter.push).toHaveBeenLastCalledWith('/courses/' + courseId);
+  ui.rerender(<Planner key='detail' courseId={courseId} />);
+  await ui.findByRole('heading', { name: course.title });
+  fireEvent.click(ui.getByRole('button', { name: '뒤로 가기' }));
+  expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  ui.rerender(<Planner key='home' />);
+  expect(ui.getByRole('button', { name: /여행지.*일본.*도쿄/ })).toBeTruthy();
+});
+
+it('내 코스에서 생성 화면을 떠나면 홈에서 자동 재연결하지 않고 이어서 보기를 제공한다', async () => {
+  mockPlannerSession();
+  const resume = jest.fn();
+  sessionStorage.setItem('yeolo.course.job.owner', jobId);
+  server.use(
+    http.get(api + '/generation/' + jobId + '/events', async ({ request }) => {
+      resume();
+      await new Promise<void>((resolve) =>
+        request.signal.addEventListener('abort', () => resolve()),
+      );
+      return HttpResponse.error();
+    }),
+  );
+  const ui = render(<Planner library />, { wrapper: SessionProvider });
+  await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+  fireEvent.click(ui.getByRole('button', { name: '홈으로 돌아가기' }));
+  expect(mockRouter.push).toHaveBeenCalledWith('/');
+  ui.rerender(<Planner key='home' />);
+  await ui.findByRole('button', { name: '이어서 보기' });
+  expect(resume).toHaveBeenCalledTimes(1);
+});
+
+it('개인 상세로 직접 들어오면 해당 코스만 조회하고 뒤로 가기는 내 코스로 연결된다', async () => {
+  mockPlannerSession();
+  sessionStorage.setItem('yeolo.course.job.owner', jobId);
+  const resume = jest.fn();
+  server.use(
+    http.get(api + '/generation/' + jobId + '/events', () => {
+      resume();
+      return stream(complete);
+    }),
+  );
+  const list = jest.fn();
+  server.use(
+    http.get(api, () => {
+      list();
+      return HttpResponse.json({ status: 200, data: { courses: [] } });
+    }),
+  );
+  const ui = render(<Planner courseId={courseId} />);
+  await ui.findByRole('heading', { name: course.title });
+  expect(list).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  fireEvent.click(ui.getByRole('button', { name: '뒤로 가기' }));
+  expect(mockRouter.replace).toHaveBeenCalledWith('/my-courses');
+});
+
+it('조회 권한이 없는 코스에서 내 코스로 이동할 때 실패한 상세를 다시 요청하지 않는다', async () => {
+  mockPlannerSession();
+  const detail = jest.fn();
+  server.use(
+    http.get(api + '/' + courseId, () => {
+      detail();
+      return HttpResponse.json(
+        { status: 403, message: '접근 권한이 없습니다.', data: null },
+        { status: 403 },
+      );
+    }),
+  );
+  const ui = render(<Planner courseId={courseId} />);
+  await ui.findByRole('alert');
+  await act(async () => {
+    fireEvent.click(ui.getByRole('button', { name: '내 코스' }));
+  });
+  expect(mockRouter.push).toHaveBeenCalledWith('/my-courses');
+  expect(detail).toHaveBeenCalledTimes(1);
 });
 
 it('같은 제출은 한 번만 요청하고 완료된 코스와 목록을 다시 불러온다', async () => {

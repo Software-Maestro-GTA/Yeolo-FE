@@ -164,6 +164,28 @@ it.each([true, false])(
   },
 );
 
+it('개인 코스에서 로그인하면 해당 UUID와 여행 조건을 한 번만 복원한다', () => {
+  const courseId = 'fa108156-0cf9-41d9-bef9-594aa13a3bda';
+  saveForLogin(draft, true, courseId);
+  expect(takeDraft()).toEqual({ draft, library: true, courseId });
+  expect(takeDraft()).toBeNull();
+});
+
+it.each([
+  [true, '../../about'],
+  [true, 'fa108156-0cf9-41d9-bef9-594aa13a3bda?next=/about'],
+  [false, 'fa108156-0cf9-41d9-bef9-594aa13a3bda'],
+])(
+  '잘못된 복귀 위치는 무시하고 입력은 유지한다 (%s, %s)',
+  (library, courseId) => {
+    sessionStorage.setItem(
+      'yeolo.planner.draft',
+      JSON.stringify({ draft, library, courseId }),
+    );
+    expect(takeDraft()).toStrictEqual({ draft, library });
+  },
+);
+
 it('로그인 전 보관한 예산과 날짜가 유효하지 않으면 기본값으로 복원한다', () => {
   saveForLogin({ ...draft, budget: 1, end: '2027-02-29' }, true);
   expect(takeDraft()?.draft).toEqual({

@@ -6,10 +6,31 @@ import { render } from '@testing-library/react';
 import HomePage, { metadata as home } from '@/app/page';
 import AboutPage, { metadata as about } from '@/app/about/page';
 import { metadata as booking } from '@/app/booking/page';
+import { metadata as library } from '@/app/my-courses/page';
+import CoursePage, { metadata as course } from '@/app/courses/[courseId]/page';
 import { metadata as terms } from '@/app/terms/page';
 import { metadata as privacy } from '@/app/privacy/page';
 import { metadata as deletion } from '@/app/data-deletion/page';
 import { serializeJsonLd } from '@/lib/seo';
+
+jest.mock('next/navigation', () => ({
+  ...jest.requireActual('next/navigation'),
+  useRouter: jest.fn(),
+}));
+
+it.each([library, course])(
+  '개인 코스는 검색과 공개 대표 주소에서 제외한다',
+  (page) => {
+    expect(page.robots).toMatchObject({ index: false });
+    expect(page.alternates?.canonical).toBeUndefined();
+  },
+);
+
+it('코스 UUID 형식이 아닌 주소는 상세 조회 전에 거절한다', async () => {
+  await expect(
+    CoursePage({ params: Promise.resolve({ courseId: 'wrong-id' }) }),
+  ).rejects.toThrow(/404/);
+});
 
 const origin = new URL(
   process.env.NEXT_PUBLIC_SITE_URL || 'https://www.yeolo.app',
