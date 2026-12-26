@@ -1,6 +1,6 @@
 /**
  * @file Collection.tsx
- * @description 추천 여행 예시 및 현재 계정의 저장된 코스를 구분해 표시합니다.
+ * @description 추천 여행과 저장된 코스를 구분하고 내 코스에서 삭제 전 대상과 범위를 확인합니다.
  */
 'use client';
 import Image from 'next/image';
@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CourseSummary } from '@yeolo/common';
 import { examples } from './examples';
 import { formatDate, duration } from './trip';
-import { Icon } from './controls';
+import { Icon, Sheet } from './controls';
 
 /** @param onOpen 추천 코스로 넘어갈 때 작성하던 여행 조건을 현재 탭에 보관합니다. */
 export function Suggestions({ onOpen }: { onOpen: () => void }) {
@@ -91,7 +91,7 @@ function SavedCard({
   return (
     <button
       type='button'
-      className='saved-item'
+      className='saved-open'
       onPointerEnter={(event) => {
         if (event.pointerType === 'mouse') schedulePrefetch();
       }}
@@ -125,6 +125,7 @@ function SavedCard({
   );
 }
 
+/** @param props 현재 계정의 코스와 목록 동작 @returns 최근 코스 또는 삭제 가능한 전체 목록 */
 export function SavedCourses({
   all,
   items,
@@ -135,6 +136,8 @@ export function SavedCourses({
   message,
   retry,
   create,
+  remove,
+  deleteErrors,
 }: {
   all: boolean;
   items: CourseSummary[];
@@ -145,7 +148,13 @@ export function SavedCourses({
   message: string | null;
   retry: () => void;
   create: () => void;
+  remove?: (id: string) => void;
+  deleteErrors?: ReadonlyMap<string, string>;
 }) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected =
+    selectedId && items.find((item) => item.courseId === selectedId);
+  const cancel = () => setSelectedId(null);
   if (!all && !message && !items.length) return null;
   const Heading = all ? 'h1' : 'h2';
   return (
@@ -185,14 +194,61 @@ export function SavedCourses({
       ) : null}
       <div className='grid md:grid-cols-2 gap-4'>
         {(all ? items : items.slice(0, 2)).map((item) => (
-          <SavedCard
-            key={item.courseId}
-            item={item}
-            prefetch={prefetch}
-            select={() => select(item.courseId)}
-          />
+          <div key={item.courseId} className='flex min-w-0 flex-col'>
+            <div className='saved-item'>
+              <SavedCard
+                item={item}
+                prefetch={prefetch}
+                select={() => select(item.courseId)}
+              />
+              {remove && (
+                <button
+                  type='button'
+                  className='mr-2 grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-red-50 hover:text-red-700 focus-visible:text-red-700'
+                  title='코스 삭제'
+                  aria-label={item.title + ' 삭제'}
+                  aria-haspopup='dialog'
+                  onClick={() => setSelectedId(item.courseId)}>
+                  <Icon name='trash' />
+                </button>
+              )}
+            </div>
+            {deleteErrors?.has(item.courseId) && (
+              <p role='alert' className='mt-2 text-sm text-red-700'>
+                {deleteErrors.get(item.courseId)}
+              </p>
+            )}
+          </div>
         ))}
       </div>
+      {selected && remove && (
+        <Sheet title='이 코스를 삭제할까요?' onClose={cancel}>
+          <strong className='mt-5 block rounded-xl bg-bg-soft p-4'>
+            {selected.title}
+          </strong>
+          <p className='my-5 leading-relaxed text-muted'>
+            직접 만든 코스는 원본과 공유 링크가 함께 삭제돼요. 공유받은 코스는
+            내 목록에서만 사라져요.
+          </p>
+          <div className='grid grid-cols-2 gap-3'>
+            <button
+              type='button'
+              className='rounded-2xl bg-surface font-semibold hover:bg-bg-soft'
+              onClick={cancel}>
+              취소
+            </button>
+            <button
+              type='button'
+              className='min-h-14 rounded-2xl bg-red-700 font-semibold text-white hover:bg-red-800'
+              onClick={() => {
+                cancel();
+                remove(selected.courseId);
+              }}>
+              삭제하기
+            </button>
+          </div>
+        </Sheet>
+      )}
     </section>
   );
 }

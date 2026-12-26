@@ -1,6 +1,6 @@
 /**
  * @file useCourses.ts
- * @description 현재 웹 세션의 코스 목록, 생성 스트림 재연결과 상세 조회를 관리합니다.
+ * @description 현재 웹 세션의 코스 목록, 낙관적 삭제, 생성 스트림 재연결과 상세 조회를 관리합니다.
  */
 'use client';
 
@@ -11,22 +11,31 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { isServer, type QueryClient, useQuery } from '@tanstack/react-query';
+import {
+  isServer,
+  type QueryClient,
+  useMutation,
+  useMutationState,
+  useQuery,
+} from '@tanstack/react-query';
 import {
   ApiError,
   CourseStreamError,
   JobAlreadyRunningError,
   JobStreamTerminalError,
   createCourseStreamApi,
+  deleteCourseApi,
   getCourseDetailApi,
   getCourseListApi,
   reconnectCourseGenerationStream,
   useCourseStore,
   type CourseCreateRequest,
   type CourseDetail,
+  type CourseSummary,
   type CourseStreamCallbacks,
 } from '@yeolo/common';
 import { trackEvent } from '@/lib/analytics';
+import { isCourseId } from './trip';
 
 // The same-origin route handler supplies the actual bearer token from HttpOnly cookies.
 const SESSION = 'web-session';
@@ -47,6 +56,97 @@ function listQuery(userId: string | null) {
     staleTime: LIST_FRESH_MS,
     gcTime: INACTIVE_CACHE_MS,
     retry: false,
+  };
+}
+
+const deletionKey = ['delete-course'];
+type SessionInvalidated = (reason?: 'account-changed') => void;
+
+function deletionMessage(error: Error) {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return '이 코스를 삭제할 권한이 없어요.';
+    if (error.status === 404)
+      return '이미 삭제된 코스예요. 목록을 새로고침해 주세요.';
+  }
+  return '코스를 삭제하지 못했어요. 다시 시도해 주세요.';
+}
+
+// 홈과 내 코스가 같은 삭제 상태를 구독합니다. 원본 목록은 성공할 때만 바꿔
+// 요청 도중 재조회하거나 다른 코스를 삭제해도 실패한 카드만 복구합니다.
+function useCourseDeletion(
+  client: QueryClient,
+  userId: string | null,
+  onUnauthorized: SessionInvalidated,
+  courses: CourseSummary[],
+) {
+  const mutationKey = [...deletionKey, userId];
+  const { mutate } = useMutation(
+    {
+      mutationKey,
+      networkMode: 'always',
+      retry: false,
+      mutationFn: async (id: string) => {
+        if (!userId || !isCourseId(id))
+          throw new Error('삭제할 코스를 확인해 주세요.');
+        await deleteCourseApi(window.location.origin, '', id, userId);
+      },
+      onSuccess: async (_, id) => {
+        if (!userId) return;
+        const queryKey = listQuery(userId).queryKey;
+        await client.cancelQueries({ queryKey, exact: true });
+        client.setQueryData<CourseSummary[]>(
+          queryKey,
+          (items) => items?.filter((item) => item.courseId !== id),
+          { updatedAt: client.getQueryState(queryKey)?.dataUpdatedAt },
+        );
+        client.removeQueries({ queryKey: detailKey(userId, id), exact: true });
+      },
+      onError: (error) => {
+        if (!(error instanceof ApiError)) return;
+        if (error.status === 401) onUnauthorized();
+        if (error.status === 409) onUnauthorized('account-changed');
+      },
+    },
+    client,
+  );
+  const deletions = useMutationState(
+    {
+      filters: { mutationKey: deletionKey },
+      select: ({ options, state }) => ({
+        account: options.mutationKey?.[1],
+        id: state.variables,
+        pending: state.status === 'pending',
+        error: state.error,
+      }),
+    },
+    client,
+  );
+  const hidden = new Set<string>();
+  const deleteErrors = new Map<string, string>();
+  for (const { account, id, pending, error } of deletions) {
+    if (account !== userId || typeof id !== 'string') continue;
+    if (pending) hidden.add(id);
+    if (error) deleteErrors.set(id, deletionMessage(error));
+    else deleteErrors.delete(id);
+  }
+  function removeCourse(id: string) {
+    if (
+      !userId ||
+      client.isMutating({
+        mutationKey,
+        predicate: (mutation) => mutation.state.variables === id,
+      })
+    )
+      return;
+    mutate(id);
+  }
+  return {
+    courses: hidden.size
+      ? courses.filter((item) => !hidden.has(item.courseId))
+      : courses,
+    deleteErrors,
+    pendingDeletes: hidden,
+    removeCourse,
   };
 }
 
@@ -167,7 +267,7 @@ function generationFailureReason(error: unknown) {
 
 /**
  * @param userId 로그인한 계정. 비로그인 시 네트워크 요청을 시작하지 않습니다.
- * @param onUnauthorized 웹 세션이 만료됐을 때 실행할 처리기.
+ * @param onUnauthorized 웹 세션이 만료되거나 계정이 바뀌었을 때 실행할 처리기.
  * @param client 화면 전환 간 재사용하며 세션 종료 시 비워지는 브라우저 캐시.
  * @param listView 홈과 내 코스에서만 목록을 조회합니다.
  * @param autoResume 사용자가 생성 화면을 떠난 경우 수동으로 이어서 볼 수 있습니다.
@@ -175,7 +275,7 @@ function generationFailureReason(error: unknown) {
  */
 export function useCourses(
   userId: string | null,
-  onUnauthorized: () => void,
+  onUnauthorized: SessionInvalidated,
   client: QueryClient,
   listView: 'home' | 'library' | null = 'home',
   autoResume = true,
@@ -213,6 +313,7 @@ export function useCourses(
     error: listFailure,
     refetch,
   } = useQuery({ ...listQuery(userId), enabled: false }, client);
+  const deletion = useCourseDeletion(client, userId, onUnauthorized, courses);
   const loadingList = isFetching || (!!userId && !!listView && isPending);
   // 홈과 내 코스에 진입할 때 세션에서 공유하는 목록 캐시의 유효시간을 확인합니다.
   useEffect(() => {
@@ -426,7 +527,7 @@ export function useCourses(
   }, [clearCourse, jobKey, resumeCourse, resumeOnEntry, userId]);
 
   return {
-    courses,
+    ...deletion,
     loadingList,
     listError:
       listFailure && !loadingList

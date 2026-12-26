@@ -116,7 +116,7 @@ async function measure(browser, width) {
     page.on('pageerror', (err) => errors.push(err.message));
     await page.goto(base, { waitUntil: 'domcontentloaded' });
     const mine = page.getByRole('button', { name: '내 계정', exact: true });
-    const card = page.getByRole('button', { name: /측정용 제주 일정/ });
+    const card = page.getByRole('button', { name: /측정용 제주 일정.*출발/ });
     const dateButton = page.getByRole('button', { name: /여행 날짜/ });
     await page.waitForFunction(() =>
       performance

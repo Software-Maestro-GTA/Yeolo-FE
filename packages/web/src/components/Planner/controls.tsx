@@ -10,6 +10,8 @@ const paths = {
   next: 'M9 5l7 7-7 7',
   down: 'M6 9l6 6 6-6',
   close: 'M6 6l12 12M6 18L18 6',
+  trash:
+    'M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7M14 10v7',
   refresh: 'M4 10a8 8 0 1 1 1.5 7M4 4v6h6',
   search: 'M16.5 16.5L21 21M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
   sparkle:

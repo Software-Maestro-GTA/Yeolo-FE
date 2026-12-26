@@ -125,6 +125,7 @@ export function Planner({
     autoResume,
   );
   const { clearCourse, openCourse, course } = courses;
+  const deleting = !!requested && courses.pendingDeletes.has(requested);
   function keepDraft() {
     saveForLogin(draft, false);
   }
@@ -250,6 +251,7 @@ export function Planner({
     if (
       requested &&
       user &&
+      !deleting &&
       !course &&
       !courses.loadingDetail &&
       !courses.generating &&
@@ -259,6 +261,7 @@ export function Planner({
   }, [
     requested,
     user,
+    deleting,
     course,
     courses.loadingDetail,
     courses.generating,
@@ -291,6 +294,8 @@ export function Planner({
     <SavedCourses
       all={all}
       items={courses.courses}
+      remove={all ? courses.removeCourse : undefined}
+      deleteErrors={courses.deleteErrors}
       prefetch={courses.prefetchCourse}
       select={showCourse}
       showAll={myCourses}
@@ -372,7 +377,9 @@ export function Planner({
           (course && !requested) ||
           (requested && user && !course && !alert) ? (
           <div className='plan-empty' role='status'>
-            여행 일정을 불러오고 있어요…
+            {deleting
+              ? '코스를 삭제하고 있어요…'
+              : '여행 일정을 불러오고 있어요…'}
             <span className='plan-progress' aria-hidden='true' />
           </div>
         ) : course && requested && user ? (

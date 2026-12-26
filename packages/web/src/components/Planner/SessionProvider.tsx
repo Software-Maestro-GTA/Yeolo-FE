@@ -312,9 +312,18 @@ export function useSession(onExpired: () => void) {
     () => !!user && store.getSnapshot().session?.user === user,
     [store, user],
   );
-  const expire = useCallback(() => {
-    if (isCurrent()) store.clear('expired');
-  }, [isCurrent, store]);
+  const expire = useCallback(
+    (reason?: 'account-changed') => {
+      if (!isCurrent()) return;
+      if (reason === 'account-changed') {
+        // 다른 탭에서 로그인한 계정의 쿠키를 보존하고 이전 계정의 화면만 비웁니다.
+        store.clear('other-tab');
+        setMessage('로그인한 계정이 변경됐어요. 계정을 다시 확인해 주세요.');
+        store.reload();
+      } else store.clear('expired');
+    },
+    [isCurrent, store],
+  );
   const signOut = async (allDevices: boolean) => {
     if (!isCurrent()) return false;
     setMessage('');
@@ -364,10 +373,7 @@ export function useSession(onExpired: () => void) {
         return;
       }
       if (response.status === 409) {
-        // 다른 탭에서 로그인한 계정의 쿠키를 보존하고 이전 계정의 화면만 비웁니다.
-        store.clear('other-tab');
-        setMessage('로그인한 계정이 변경됐어요. 계정을 다시 확인해 주세요.');
-        store.reload();
+        expire('account-changed');
         return 'changed';
       }
       if (response.status !== 200 || (await response.json()).status !== 200)
@@ -385,6 +391,7 @@ export function useSession(onExpired: () => void) {
     session,
     failed,
     queryClient: store.queryClient,
+    planner: store.planner,
     reload: store.reload,
     message,
     setMessage,

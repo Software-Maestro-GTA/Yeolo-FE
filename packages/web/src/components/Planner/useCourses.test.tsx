@@ -328,6 +328,206 @@ function mockPlannerSession() {
   );
 }
 
+const second = {
+  ...summary,
+  courseId: 'fc7a0f60-1fd9-4035-bc8e-52136c5df12c',
+  title: '두 번째 여행',
+};
+
+function delayedDelete() {
+  let finish!: (status: number) => void;
+  const response = new Promise<number>((resolve) => {
+    finish = resolve;
+  });
+  const sent = jest.fn();
+  server.use(
+    http.delete(api + '/' + courseId, async ({ request }) => {
+      sent(request.headers.get('X-Expected-User-Id'));
+      const status = await response;
+      return HttpResponse.json(
+        {
+          status,
+          message: status === 200 ? '여행 코스 삭제 성공' : '코스 삭제 실패',
+          data: null,
+        },
+        { status },
+      );
+    }),
+  );
+  return { finish, sent };
+}
+
+it('코스 삭제를 취소하면 요청하지 않고 확정하면 응답 전부터 홈과 내 코스에서 숨긴다', async () => {
+  mockPlannerSession();
+  const deletion = delayedDelete();
+  const ui = render(<Planner library />, { wrapper: SessionProvider });
+  const remove = await ui.findByRole('button', { name: '제주 바다 여행 삭제' });
+  fireEvent.click(remove);
+  const dialog = ui.getByRole('dialog', { name: '이 코스를 삭제할까요?' });
+  expect(dialog.textContent).toContain(summary.title);
+  expect(dialog.textContent).toContain('공유 링크');
+  expect(dialog.textContent).toContain('내 목록에서만');
+  fireEvent.click(ui.getByRole('button', { name: '취소' }));
+  expect(deletion.sent).not.toHaveBeenCalled();
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  fireEvent.click(ui.getByRole('button', { name: '삭제하기' }));
+  expect(ui.queryByRole('dialog')).toBeNull();
+  await ui.findByText('아직 만든 코스가 없어요');
+  expect(deletion.sent.mock.calls).toEqual([['owner']]);
+  ui.rerender(<Planner key='home' />);
+  expect(ui.queryByText(summary.title)).toBeNull();
+  ui.rerender(<Planner key='library' library />);
+  expect(ui.getByText('아직 만든 코스가 없어요')).toBeTruthy();
+  deletion.finish(403);
+  await ui.findByText(summary.title);
+  expect(ui.getByRole('alert').textContent).toContain('삭제할 권한');
+  expect(ui.getByRole('button', { name: '내 계정' })).toBeTruthy();
+});
+
+it('코스 삭제 대기 중 재조회와 다른 코스 삭제가 겹쳐도 실패한 카드만 최신 내용으로 복구한다', async () => {
+  const deletion = delayedDelete();
+  let title = summary.title;
+  server.use(
+    http.get(api, () =>
+      HttpResponse.json({
+        status: 200,
+        data: { courses: [{ ...summary, title }, second] },
+      }),
+    ),
+    http.delete(api + '/' + second.courseId, () =>
+      HttpResponse.json({
+        status: 200,
+        message: '여행 코스 삭제 성공',
+        data: null,
+      }),
+    ),
+  );
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
+  await waitFor(() =>
+    expect(result.current.courses).toEqual([summary, second]),
+  );
+  await act(() => {
+    result.current.removeCourse(courseId);
+    result.current.removeCourse(courseId);
+  });
+  await waitFor(() => expect(result.current.courses).toEqual([second]));
+  title = '새로 받은 여행 제목';
+  await act(() => result.current.refreshList());
+  expect(result.current.courses).toEqual([second]);
+  const other = renderHook(() => useCourses('other', jest.fn(), client));
+  await waitFor(() => expect(other.result.current.courses).toHaveLength(2));
+  await act(() => result.current.removeCourse(second.courseId));
+  await waitFor(() => expect(client.isMutating()).toBe(1));
+  expect(result.current.courses).toEqual([]);
+  deletion.finish(500);
+  await waitFor(() =>
+    expect(result.current.courses).toEqual([{ ...summary, title }]),
+  );
+  expect(deletion.sent).toHaveBeenCalledTimes(1);
+  expect(other.result.current.courses).toHaveLength(2);
+});
+
+it('코스 삭제 성공 후 늦은 목록 응답과 미리 읽은 상세가 삭제한 코스를 되살리지 않는다', async () => {
+  const deletion = delayedDelete();
+  const { result } = renderHook(() => useCourses('owner', jest.fn(), client));
+  await waitFor(() => expect(result.current.courses).toHaveLength(1));
+  await act(() => result.current.prefetchCourse(courseId));
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(
+      api,
+      async () => {
+        await blocked;
+        return HttpResponse.json({ status: 200, data: { courses: [summary] } });
+      },
+      { once: true },
+    ),
+    http.get(api + '/' + courseId, () =>
+      HttpResponse.json(
+        { status: 404, message: '코스 없음', data: null },
+        { status: 404 },
+      ),
+    ),
+  );
+  let refresh!: Promise<void>;
+  await act(() => {
+    refresh = result.current.refreshList();
+    result.current.removeCourse(courseId);
+  });
+  await waitFor(() => expect(deletion.sent).toHaveBeenCalledTimes(1));
+  deletion.finish(200);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  release();
+  await act(() => refresh);
+  await waitFor(() => expect(result.current.courses).toEqual([]));
+  await act(() => result.current.openCourse(courseId));
+  expect(result.current.course).toBeNull();
+  expect(result.current.error).toBe('코스 없음');
+});
+
+it('코스 삭제가 401로 거절되면 화면 이동 뒤에도 세션 만료를 알린다', async () => {
+  const deletion = delayedDelete();
+  const expire = jest.fn();
+  const view = renderHook(() => useCourses('owner', expire, client));
+  await waitFor(() => expect(view.result.current.courses).toHaveLength(1));
+  await act(() => view.result.current.removeCourse(courseId));
+  await waitFor(() => expect(deletion.sent).toHaveBeenCalledTimes(1));
+  view.unmount();
+  deletion.finish(401);
+  await waitFor(() => expect(expire).toHaveBeenCalledTimes(1));
+});
+
+it('코스 삭제 확인 후 계정이 달라졌다면 이전 목록을 비우고 세션을 다시 확인한다', async () => {
+  mockPlannerSession();
+  const deletion = delayedDelete();
+  const ui = render(<Planner library />, { wrapper: SessionProvider });
+  fireEvent.click(
+    await ui.findByRole('button', { name: '제주 바다 여행 삭제' }),
+  );
+  fireEvent.click(ui.getByRole('button', { name: '삭제하기' }));
+  await waitFor(() => expect(deletion.sent).toHaveBeenCalledTimes(1));
+  server.use(
+    http.get(origin + '/api/session', () =>
+      HttpResponse.json({
+        user: { userId: 'other', displayName: '다른 계정' },
+        doOnboarding: false,
+        providers: ['google'],
+      }),
+    ),
+    http.get(api, () =>
+      HttpResponse.json({ status: 200, data: { courses: [second] } }),
+    ),
+  );
+  deletion.finish(409);
+  await ui.findByText(second.title);
+  expect(ui.queryByText(summary.title)).toBeNull();
+  expect(ui.getByRole('alert').textContent).toContain('계정이 변경');
+  expect(deletion.sent).toHaveBeenCalledTimes(1);
+});
+
+it('코스 삭제 중 방문 기록에서 상세로 돌아와도 캐시를 보여주지 않고 실패한 경우 다시 연다', async () => {
+  mockPlannerSession();
+  const deletion = delayedDelete();
+  const ui = render(<Planner courseId={courseId} />, {
+    wrapper: SessionProvider,
+  });
+  await ui.findByRole('heading', { name: course.title });
+  ui.rerender(<Planner key='library' library />);
+  fireEvent.click(
+    await ui.findByRole('button', { name: '제주 바다 여행 삭제' }),
+  );
+  fireEvent.click(ui.getByRole('button', { name: '삭제하기' }));
+  await ui.findByText('아직 만든 코스가 없어요');
+  ui.rerender(<Planner key='detail' courseId={courseId} />);
+  expect(ui.queryByRole('heading', { name: course.title })).toBeNull();
+  deletion.finish(500);
+  await ui.findByRole('heading', { name: course.title });
+});
+
 it('로그인 후 보관함 주소로 복귀하고 진행 중이던 코스가 완성되면 상세로 이동한다', async () => {
   mockPlannerSession();
   server.use(
