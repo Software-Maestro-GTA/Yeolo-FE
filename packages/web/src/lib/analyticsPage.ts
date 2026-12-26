@@ -33,6 +33,7 @@ function pagePath(): string {
       return legacyExample(hash)?.path ?? '/example';
     if (hash === '#my-courses') return '/my-courses';
   }
+  if (pathname.startsWith('/courses/')) return '/course';
   if (pathname.startsWith('/invite/')) return '/invite';
   return Object.hasOwn(titles, pathname) ? pathname : '/other';
 }

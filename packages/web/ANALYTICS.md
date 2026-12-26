@@ -18,7 +18,7 @@
 
 ## 이벤트 해석
 
-- **웹 화면**은 최초 로드와 화면 전환에 `page_view`를 한 번 보냅니다. 홈, 내 코스, 개인 코스 상세는 각각 `/`, `/my-courses`, `/course`로 집계합니다. 여행지 탐색은 `/destinations`, 공개 추천 코스는 `/itineraries/jeju-3-days`처럼 등록된 경로별로 확인합니다. 기존 추천 링크로 진입해도 같은 공개 코스로 한 번만 집계합니다. 예약 탭은 같은 `/booking` 화면의 `booking_open`으로 구분합니다. 앱은 수동 `screen_view`를 사용합니다.
+- **웹 화면**은 최초 로드와 화면 전환에 `page_view`를 한 번 보냅니다. 홈과 내 코스는 각각 `/`와 `/my-courses`로 집계합니다. 개인 코스 상세(`/courses/{UUID}`)는 식별자를 제외하고 기존처럼 `/course`로 집계합니다. 여행지 탐색은 `/destinations`, 공개 추천 코스는 `/itineraries/jeju-3-days`처럼 등록된 경로별로 확인합니다. 내 코스, 개인 코스 상세, 공개 추천 코스의 기존 해시 링크가 새 주소로 이동할 때도 화면 조회는 한 번만 집계합니다. 예약 탭은 같은 `/booking` 화면의 `booking_open`으로 구분합니다. 앱은 수동 `screen_view`를 사용합니다.
 - **로그인**은 `auth_start` → `login` 또는 `auth_failed`로 봅니다. 웹은 같은 탭에서 10분 이내에 시도한 OAuth의 복귀 결과와 서버 세션을 확인합니다. 저장된 로그인 상태를 불러오는 동작은 제외합니다.
 - **코스 생성**은 `course_generation_start` → `course_generation_complete` → `course_result_opened` 순입니다. 최종 실패는 `course_generation_failed`에 사유 분류를 붙입니다. 이미 진행 중인 생성 요청에 합류하면 `course_generation_resumed`로 구분하고 합류한 쪽에서 생성 완료와 실패를 중복 집계하지 않습니다. 사용자가 기기를 떠나 결과를 받지 못하면 서버의 완료 건수와 다를 수 있습니다.
 - **예약**은 `booking_open` → `booking_search_started` → `booking_search_result` → `booking_partner_opened` 순입니다. 호텔·티켓은 상품을 고른 경우 `booking_product_selected`가 추가됩니다. 항공권은 검색 결과로 바로 이동할 수 있습니다. `booking_partner_opened`는 제휴 링크 이동 시도까지 측정합니다. 결제 완료나 매출을 확인하려면 제휴사의 예약 확정 데이터가 필요합니다.

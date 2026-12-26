@@ -178,6 +178,33 @@ it('유입 출처와 캠페인은 유지하고 공유 토큰, 쿼리, 제목, �
   ).not.toMatch(/secret|private|utm_content|user_id/);
 });
 
+it('개인 코스의 기존 해시와 새 주소를 한 번씩만 집계하고 UUID는 전송하지 않는다', async () => {
+  const id = 'ca244bcd-8ae9-48cc-918c-728aff34aa7a';
+  choices.saveAnalyticsConsent('granted');
+  for (const path of [
+    '/#my-courses',
+    '/my-courses',
+    '/#course/' + id,
+    '/courses/' + id,
+    '/my-courses',
+    '/courses/' + id,
+  ]) {
+    history.replaceState(null, '', path);
+    analytics.syncAnalyticsPage();
+  }
+  await waitFor(() => expect(mockLog).toHaveBeenCalledTimes(4));
+  const pages = mockLog.mock.calls.map((row) => row[2]);
+  expect(pages.map((page) => page.page_location)).toEqual([
+    location.origin + '/my-courses',
+    location.origin + '/course',
+    location.origin + '/my-courses',
+    location.origin + '/course',
+  ]);
+  expect(pages[2].page_referrer).toBe(location.origin + '/course');
+  expect(pages[3].page_title).toBe('코스 상세');
+  expect(JSON.stringify([pages, mockDefaults.mock.calls])).not.toContain(id);
+});
+
 it('보관함과 상세 이동을 한 번씩 세고 동의 철회 후 전송하지 않는다', async () => {
   choices.saveAnalyticsConsent('granted');
   for (const hash of [
