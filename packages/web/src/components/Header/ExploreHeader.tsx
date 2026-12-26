@@ -8,7 +8,7 @@ import { useCallback, useState } from 'react';
 import { Account, useSession } from '@/components/Planner/Account';
 import { Header } from './Header';
 
-/** @returns 탐색 메뉴가 선택된 공용 헤더와 계정 창 */
+/** @returns 공개 여행지와 추천 코스의 공통 헤더와 계정 창 */
 export function ExploreHeader() {
   const [showAccount, setShowAccount] = useState(false);
   const open = useCallback(() => setShowAccount(true), []);
@@ -16,7 +16,7 @@ export function ExploreHeader() {
   return (
     <>
       <Header
-        active='destinations'
+        prefetchMenu
         signedIn={auth.session ? !!auth.session.user : undefined}
         sessionFailed={auth.failed}
         onAccount={open}

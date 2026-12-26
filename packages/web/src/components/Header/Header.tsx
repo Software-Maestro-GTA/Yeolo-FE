@@ -12,14 +12,14 @@ import { useSessionPreview } from '@/components/Planner/SessionProvider';
 
 export interface HeaderProps {
   className?: string;
-  active?: 'home' | 'destinations' | 'library' | 'taste' | 'about' | 'booking';
+  active?: 'home' | 'library' | 'taste' | 'about' | 'booking';
+  prefetchMenu?: boolean;
   onAccount?: () => void;
   signedIn?: boolean;
   sessionFailed?: boolean;
   accountPending?: boolean;
   onHome?: () => void;
   onLibrary?: () => void;
-  onExplore?: () => void;
 }
 
 // 라우트 준비 중에도 이전 화면에서 이미 확인한 계정 표시를 유지합니다.
@@ -43,13 +43,13 @@ function AccountPreview() {
 export function Header({
   className = '',
   active,
+  prefetchMenu = Boolean(active),
   onAccount,
   signedIn,
   sessionFailed,
   accountPending,
   onHome,
   onLibrary,
-  onExplore,
 }: HeaderProps) {
   const menuItems = [
     {
@@ -57,11 +57,6 @@ export function Header({
       href: '/',
       current: active === 'home',
       action: onHome,
-    },
-    {
-      label: '여행지 탐색',
-      href: '/destinations',
-      current: active === 'destinations',
     },
     {
       label: '내 코스',
@@ -88,17 +83,18 @@ export function Header({
   }, [isMobileMenuOpen]);
 
   // 안내 문서와 초대장에서는 다른 메뉴의 화면을 미리 내려받지 않습니다.
-  const prefetch = active ? null : false;
+  const prefetch = prefetchMenu ? null : false;
   const links = menuItems.map(({ label, href, current, action }) => (
     <Link
       key={href}
       href={href}
       // 검색 조건을 포함하지 않는 공용 예약 진입점만 전체 경로를 미리 읽습니다.
-      prefetch={active && href === '/booking' && !current ? true : prefetch}
+      prefetch={
+        prefetchMenu && href === '/booking' && !current ? true : prefetch
+      }
       aria-current={current ? 'page' : undefined}
       onNavigate={(event) => {
         setIsMobileMenuOpen(false);
-        if (href === '/destinations') onExplore?.();
         if (action) {
           event.preventDefault();
           action();

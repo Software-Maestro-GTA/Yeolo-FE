@@ -287,7 +287,6 @@ export function Planner() {
         onAccount={openAccount}
         onHome={home}
         onLibrary={myCourses}
-        onExplore={keepDraft}
       />
       <main id='main-content' tabIndex={-1} className='planner'>
         {auth.message && !dialog && (

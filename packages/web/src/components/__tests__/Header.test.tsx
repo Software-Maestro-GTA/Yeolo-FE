@@ -44,20 +44,22 @@ describe('Header Component', () => {
     expect(screen.getByText('여로 소개')).toHaveAttribute('href', '/about');
   });
 
-  it('두 메뉴에서 코스 만들기 다음에 여행지 탐색을 표시하고 현재 메뉴를 구분한다', () => {
-    render(<Header active='destinations' />);
+  it('데스크톱과 모바일 메뉴에서 여행지 탐색을 제외하고 내 코스를 현재 메뉴로 표시한다', () => {
+    render(<Header active='library' />);
     fireEvent.click(screen.getByRole('button', { name: '메뉴 열기/닫기' }));
     for (const name of ['주요 메뉴', '모바일 메뉴']) {
       const nav = within(screen.getByRole('navigation', { name }));
       const links = nav.getAllByRole('link');
-      expect(links.slice(0, 3).map((link) => link.textContent)).toEqual([
+      expect(links.map((link) => link.textContent)).toEqual([
         '코스 만들기',
-        '여행지 탐색',
         '내 코스',
+        '내 취향',
+        '여행 예약',
+        '여로 소개',
       ]);
       expect(nav.getByRole('link', { current: 'page' })).toHaveAttribute(
         'href',
-        '/destinations',
+        '/#my-courses',
       );
     }
   });
