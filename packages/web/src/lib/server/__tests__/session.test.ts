@@ -15,7 +15,7 @@ import {
 import { DELETE as withdraw } from '@/app/api/users/me/route';
 import { POST as logout } from '@/app/api/session/logout/route';
 import { POST as logoutAll } from '@/app/api/session/logout-all/route';
-import { GET, POST, PATCH } from '@/app/api/[...path]/route';
+import { GET, POST, PATCH, DELETE } from '@/app/api/[...path]/route';
 
 const api = 'https://backend.test';
 const origin = 'https://planner.test';
@@ -361,6 +361,72 @@ it('Apple form_post가 사용한 state를 지우고 POST 본문을 재전송하�
     await session(request('session', cookies(callback)))
   ).json();
   expect(data.user).toEqual({ userId: user.userId, displayName: null });
+});
+
+it('코스 삭제는 동일 출처에서 확인한 계정과 단일 코스 UUID만 허용한다', async () => {
+  const cookie = await login();
+  const path = 'courses/fe892cde-3626-48c9-8577-46680382a422';
+  const sent = jest.fn();
+  server.use(
+    http.delete(api + '/api/' + path, ({ request }) => {
+      sent(
+        request.url,
+        request.headers.get('authorization'),
+        request.headers.has('X-Expected-User-Id'),
+      );
+      return HttpResponse.json({
+        status: 200,
+        message: '여행 코스 삭제 성공',
+        data: null,
+      });
+    }),
+  );
+  const headers = { 'X-Expected-User-Id': user.userId };
+  for (const invalid of [
+    'courses',
+    'courses/generation',
+    path + '/share-links',
+    'users/me/preferences',
+  ]) {
+    expect(
+      (await DELETE(request(invalid, cookie, 'DELETE', undefined, headers)))
+        .status,
+    ).toBe(404);
+  }
+  expect(
+    (await DELETE(request(path, '', 'DELETE', undefined, headers))).status,
+  ).toBe(401);
+  expect(
+    (
+      await DELETE(
+        request(path, cookie, 'DELETE', undefined, {
+          ...headers,
+          origin: 'https://other.test',
+        }),
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await DELETE(
+        request(path, cookie, 'DELETE', undefined, {
+          'X-Expected-User-Id': 'other',
+        }),
+      )
+    ).status,
+  ).toBe(409);
+  expect((await DELETE(request(path, cookie, 'DELETE'))).status).toBe(409);
+  expect(sent).not.toHaveBeenCalled();
+  const result = await DELETE(
+    request(path + '?extra=1', cookie, 'DELETE', undefined, {
+      ...headers,
+      authorization: 'Bearer ignored',
+    }),
+  );
+  expect(result.status).toBe(200);
+  expect(sent.mock.calls).toEqual([
+    [api + '/api/' + path, 'Bearer ' + tokens.accessToken, false],
+  ]);
 });
 
 it('세션 없는 요청, 외부 사이트의 변경 요청과 허용하지 않은 경로를 차단한다', async () => {

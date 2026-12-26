@@ -3,6 +3,7 @@
  * @description 여행지, 취향 조회, 코스 및 예약 API를 같은 출처에서 연결하고 코스 생성 스트림을 전달합니다.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { isCourseId } from '@/components/Planner/trip';
 import { authenticated, backend, failure } from '@/lib/server/backend';
 import {
   noStore,
@@ -45,6 +46,11 @@ function allowed(method: string, path: string) {
       );
     case 'PATCH':
       return path === preferences;
+    case 'DELETE':
+      return (
+        path.startsWith('/api/courses/') &&
+        isCourseId(path.slice('/api/courses/'.length))
+      );
     default:
       return false;
   }
@@ -96,6 +102,15 @@ async function proxy(request: NextRequest) {
       return failure(404, '요청한 API를 찾을 수 없습니다.');
     const session = readSession(request);
     if (!session) return failure(401, '로그인이 필요합니다.');
+    // 같은 코스를 공유받은 계정과 소유 계정의 삭제 범위가 다릅니다.
+    if (
+      method === 'DELETE' &&
+      request.headers.get('X-Expected-User-Id') !== session.user.userId
+    )
+      return failure(
+        409,
+        '로그인한 계정이 변경됐어요. 계정을 다시 확인해 주세요.',
+      );
 
     // 예약 검색에는 명세에 정의된 조건만 전달하고 인증 정보는 서버 세션에서 얻는다.
     const query = new URLSearchParams();
@@ -146,4 +161,4 @@ async function proxy(request: NextRequest) {
   }
 }
 
-export { proxy as GET, proxy as POST, proxy as PATCH };
+export { proxy as GET, proxy as POST, proxy as PATCH, proxy as DELETE };

@@ -321,12 +321,15 @@ export async function getCourseListApi(
  * @param apiUrl Base backend URL
  * @param accessToken User JWT access token
  * @param courseId Unique ID of the course to delete
+ * @param expectedUserId 웹에서 삭제를 확인한 계정. 프록시가 현재 쿠키의 계정과 대조합니다.
  * @returns Promise resolving to void upon successful deletion
+ * @throws ApiError 삭제가 거절되거나 성공을 확인할 수 없는 응답
  */
 export async function deleteCourseApi(
   apiUrl: string,
   accessToken: string,
   courseId: string,
+  expectedUserId?: string,
 ): Promise<void> {
   try {
     logger.info('[CourseAPI] deleteCourseApi request, courseId:', courseId);
@@ -336,8 +339,10 @@ export async function deleteCourseApi(
       headers.Authorization = `Bearer ${accessToken}`;
     }
 
+    if (expectedUserId) headers['X-Expected-User-Id'] = expectedUserId;
     const response = await client.delete(`api/courses/${courseId}`, {
       headers,
+      retry: 0,
     });
 
     const json = (await response.json().catch(() => null)) as {
@@ -351,13 +356,10 @@ export async function deleteCourseApi(
       json,
     );
 
-    if (response.ok && (json?.status === 200 || response.status === 200)) {
-      return;
-    }
-
-    const errorStatus = json?.status || response.status || 500;
+    if (response.status === 200 && json?.status === 200) return;
+    const errorStatus = response.ok ? json?.status || 502 : response.status;
     const errorMessage =
-      json?.message || '해당 여행 코스를 삭제할 권한이 없습니다.';
+      json?.message || '코스를 삭제하지 못했어요. 다시 시도해 주세요.';
     throw new ApiError(errorStatus, errorMessage);
   } catch (error: any) {
     logger.error(

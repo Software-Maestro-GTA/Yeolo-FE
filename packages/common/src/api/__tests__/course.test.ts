@@ -229,6 +229,19 @@ describe('Course API Unit Tests (API-COURSE-1~4)', () => {
       ).resolves.toBeUndefined();
     });
 
+    it('삭제 응답 본문이 실패이면 HTTP 200이어도 성공으로 처리하지 않는다', async () => {
+      fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json({
+          status: 403,
+          message: '삭제 권한이 없습니다.',
+          data: null,
+        }),
+      );
+      await expect(
+        deleteCourseApi(API_URL, 'mock-token', 'course-uuid-001'),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
     it('403 권한 없음 시 ApiError를 던져야 한다', async () => {
       fetchSpy = jest
         .spyOn(globalThis, 'fetch')
