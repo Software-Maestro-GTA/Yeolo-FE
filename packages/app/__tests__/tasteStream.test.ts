@@ -5,6 +5,7 @@
  */
 import { http, HttpResponse } from 'msw';
 import { analyzeTastePreferenceStream } from '../../common/src/api/taste';
+import type { StreamCallbacks } from '../../common/src/types/taste';
 import { server } from './mocks/server';
 
 // Match the parser and MSW response body to Node's stream implementation.
@@ -63,6 +64,18 @@ function createOpenResponse(initialEvent = '') {
   };
 }
 
+const jobId = 'f0951c7a-7153-4579-948e-a55c809cdb9e';
+
+function startAnalysis(callbacks: StreamCallbacks = {}) {
+  return analyzeTastePreferenceStream(
+    'https://api.test',
+    'test-token',
+    payload,
+    callbacks,
+    { jobId },
+  );
+}
+
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => {
@@ -87,12 +100,7 @@ it('returns a valid completion immediately without waiting for server EOF and ke
   );
 
   let result: unknown;
-  const pending = analyzeTastePreferenceStream(
-    'https://api.test',
-    'test-token',
-    payload,
-    { onComplete },
-  ).then((value) => {
+  const pending = startAnalysis({ onComplete }).then((value) => {
     result = value;
   });
   await jest.advanceTimersByTimeAsync(0);
@@ -134,12 +142,7 @@ it('ends a stalled initial response with a retryable timeout and aborts the requ
   );
 
   let failure: unknown;
-  const pending = analyzeTastePreferenceStream(
-    'https://api.test',
-    'test-token',
-    payload,
-    {},
-  ).catch((error) => {
+  const pending = startAnalysis().catch((error) => {
     failure = error;
   });
   await jest.advanceTimersByTimeAsync(120_000);
@@ -161,12 +164,7 @@ it('restarts the idle wait after progress and stops when the next event never ar
   const onComplete = jest.fn();
   server.use(http.post(endpoint, () => open.response));
   let failure: unknown;
-  const pending = analyzeTastePreferenceStream(
-    'https://api.test',
-    'test-token',
-    payload,
-    { onProgress, onComplete },
-  ).catch((error) => {
+  const pending = startAnalysis({ onProgress, onComplete }).catch((error) => {
     failure = error;
   });
   await jest.advanceTimersByTimeAsync(60_000);
@@ -197,12 +195,7 @@ it('times out only after 120 seconds of silence following the last heartbeat', a
       return open.response;
     }),
   );
-  const pending = analyzeTastePreferenceStream(
-    'https://api.test',
-    'test-token',
-    payload,
-    { onProgress },
-  ).catch((error) => error);
+  const pending = startAnalysis({ onProgress }).catch((error) => error);
   await jest.advanceTimersByTimeAsync(15_000);
   open.send(':keepalive\n\n');
   await jest.advanceTimersByTimeAsync(119_999);
@@ -225,7 +218,7 @@ it('aborts while waiting for a visible event even when heartbeats are arriving',
     'test-token',
     payload,
     { onProgress, onComplete },
-    { signal: owner.signal },
+    { jobId, signal: owner.signal },
   );
   await jest.advanceTimersByTimeAsync(15_000);
   open.send(':keepalive\n\n');
@@ -250,7 +243,7 @@ it('rejects an unsuccessful terminal response even if it contains a profile ID',
     ),
   );
   await expect(
-    analyzeTastePreferenceStream('https://api.test', 'test-token', payload, {
+    startAnalysis({
       onComplete,
     }),
   ).rejects.toMatchObject({ status: 500, message: '분석 실패' });
@@ -267,9 +260,7 @@ it('rejects a stream that ends without a profile ID', async () => {
         }),
     ),
   );
-  await expect(
-    analyzeTastePreferenceStream('https://api.test', 'test-token', payload, {}),
-  ).rejects.toThrow('Profile ID');
+  await expect(startAnalysis()).rejects.toThrow('Profile ID');
 });
 
 it('ignores malformed event JSON and still completes on a later valid event', async () => {
@@ -282,9 +273,7 @@ it('ignores malformed event JSON and still completes on a later valid event', as
         }),
     ),
   );
-  await expect(
-    analyzeTastePreferenceStream('https://api.test', 'test-token', payload, {}),
-  ).resolves.toBe('completed-profile');
+  await expect(startAnalysis()).resolves.toBe('completed-profile');
 });
 
 it('preserves the server metadata error used by the insufficient-photo recovery screen', async () => {
@@ -300,9 +289,7 @@ it('preserves the server metadata error used by the insufficient-photo recovery 
       ),
     ),
   );
-  await expect(
-    analyzeTastePreferenceStream('https://api.test', 'test-token', payload, {}),
-  ).rejects.toMatchObject({
+  await expect(startAnalysis()).rejects.toMatchObject({
     status: 400,
     message: '분석 가능한 이미지 메타데이터가 부족합니다.',
   });

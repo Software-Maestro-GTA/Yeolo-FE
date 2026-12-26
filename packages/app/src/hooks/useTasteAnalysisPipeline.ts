@@ -10,6 +10,7 @@ import {
   logger,
   reconnectTasteAnalysisStream,
   TasteStreamError,
+  type TasteStreamFetcher,
   useTasteStore,
 } from '@yeolo/common';
 import { fetchPhotosWithExifData } from '../services/photoService';
@@ -172,7 +173,7 @@ function startRun(
         }
       };
       let reconnecting = false;
-      const fetcher: typeof analyzeTastePreferenceStream = async (
+      const fetcher: TasteStreamFetcher = async (
         url,
         accessToken,
         payload,

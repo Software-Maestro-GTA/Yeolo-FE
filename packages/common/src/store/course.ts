@@ -5,12 +5,18 @@
 import { create } from 'zustand';
 import type { CourseCreateRequest, CourseState } from '../types/course';
 import {
-  createCourseStreamApi,
   CourseStreamError,
   type CourseStreamCallbacks,
   type CourseStreamErrorReason,
 } from '../api/course';
 import { ApiError } from '../api/errors';
+
+type CourseStreamFetcher = (
+  apiUrl: string,
+  accessToken: string,
+  payload: CourseCreateRequest,
+  callbacks: CourseStreamCallbacks,
+) => Promise<string>;
 
 export interface CourseStoreState extends CourseState {
   errorReason: CourseStreamErrorReason | null;
@@ -23,8 +29,8 @@ export interface CourseStoreState extends CourseState {
   createCourse: (
     apiUrl: string,
     payload: CourseCreateRequest,
-    accessToken?: string,
-    fetcher?: typeof createCourseStreamApi,
+    accessToken: string,
+    fetcher: CourseStreamFetcher,
   ) => Promise<string | null>;
   resumeCourse: (
     fetcher: (callbacks: CourseStreamCallbacks) => Promise<string>,
@@ -157,14 +163,9 @@ export const useCourseStore = create<CourseStoreState>((set, get) => {
       });
     },
 
-    createCourse: (
-      apiUrl,
-      payload,
-      accessToken,
-      fetcher = createCourseStreamApi,
-    ) =>
+    createCourse: (apiUrl, payload, accessToken, fetcher) =>
       runCourse((callbacks) =>
-        fetcher(apiUrl, accessToken || '', payload, callbacks),
+        fetcher(apiUrl, accessToken, payload, callbacks),
       ),
 
     resumeCourse: runCourse,

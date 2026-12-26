@@ -11,6 +11,7 @@ import {
 import { ApiError } from '../errors';
 
 const API_URL = 'https://api.yeolo.com';
+const jobId = 'c02a7c91-97b8-4a28-853e-ffceab02ad36';
 
 describe('Course API Unit Tests (API-COURSE-1~4)', () => {
   let fetchSpy: jest.SpyInstance;
@@ -36,6 +37,7 @@ describe('Course API Unit Tests (API-COURSE-1~4)', () => {
           const body = JSON.parse(rawBody || '{}');
 
           expect(url).toContain('api/courses');
+          expect(headers.get('Idempotency-Key')).toBe(jobId);
           expect(headers.get('Authorization')).toBe('Bearer mock-token');
           expect(headers.get('Accept-Language')).toBe('ko');
           expect(body).toEqual({
@@ -58,13 +60,19 @@ describe('Course API Unit Tests (API-COURSE-1~4)', () => {
           );
         });
 
-      const courseId = await createCourseStreamApi(API_URL, 'mock-token', {
-        destinationCountry: '일본',
-        destinationCity: '도쿄',
-        startDate: '2026-11-01',
-        totalDays: 3,
-        budget: 1500000,
-      });
+      const courseId = await createCourseStreamApi(
+        API_URL,
+        'mock-token',
+        {
+          destinationCountry: '일본',
+          destinationCity: '도쿄',
+          startDate: '2026-11-01',
+          totalDays: 3,
+          budget: 1500000,
+        },
+        undefined,
+        { jobId },
+      );
 
       expect(courseId).toBe('course-uuid-001');
     });

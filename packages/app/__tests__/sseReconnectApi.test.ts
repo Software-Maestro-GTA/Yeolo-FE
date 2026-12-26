@@ -236,6 +236,7 @@ describe.each([
       expect(requestedJobId).toBe(jobId);
       expect(new URL(request.url).search).toBe('');
       expect(request.body).toBeNull();
+      expect(request.headers.get('Idempotency-Key')).toBeNull();
       expect(request.headers.get('Last-Event-ID')).toBeNull();
       expect(request.headers.get('Authorization')).toBe(`Bearer ${token}`);
       expect(request.headers.get('Accept')).toBe('text/event-stream');

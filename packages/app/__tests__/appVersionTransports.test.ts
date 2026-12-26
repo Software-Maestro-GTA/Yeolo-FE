@@ -47,7 +47,13 @@ const update = () =>
     displayName: '업데이트 사용자',
   });
 const analyze = () =>
-  analyzeTastePreferenceStream(apiUrl, 'user-token', payload, {});
+  analyzeTastePreferenceStream(
+    apiUrl,
+    'user-token',
+    payload,
+    {},
+    { jobId: '091d6591-57c3-4a55-8c1e-077c2be9ab29' },
+  );
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 beforeEach(() => {

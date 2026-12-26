@@ -26,7 +26,7 @@ const TASTE_STREAM_TIMEOUT_MESSAGE =
 
 export interface TasteStreamOptions {
   signal?: AbortSignal;
-  jobId?: string;
+  jobId: string;
 }
 
 /** Identifies a transport interruption before the taste job reports its outcome. */
@@ -108,7 +108,7 @@ async function readTasteStream(
  * @param accessToken User JWT access token
  * @param payload Photo metadata array
  * @param callbacks Event listeners for stream updates
- * @param options Optional owner cancellation and job ID sent as Idempotency-Key
+ * @param options Required job UUID sent as Idempotency-Key and optional cancellation signal
  * @returns The generated profile ID
  * @throws ApiError for rejection and TasteStreamError for connection loss
  */
@@ -117,7 +117,7 @@ export function analyzeTastePreferenceStream(
   accessToken: string,
   payload: AnalyzeTastePayload,
   callbacks: StreamCallbacks,
-  options?: TasteStreamOptions,
+  options: TasteStreamOptions,
 ): Promise<string> {
   logger.info(
     '[TasteAPI] analyzeTastePreferenceStream request, images count:',
@@ -130,7 +130,7 @@ export function analyzeTastePreferenceStream(
     'Content-Type': 'application/json',
     ...clientHeaders,
     ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-    ...(options?.jobId ? { 'Idempotency-Key': options.jobId } : {}),
+    'Idempotency-Key': options.jobId,
   };
   const requestBody: AnalyzeTastePayload = {
     images: (payload.images || []).map((img) => ({
@@ -150,7 +150,7 @@ export function analyzeTastePreferenceStream(
         signal,
       }),
     callbacks,
-    options?.signal,
+    options.signal,
     'legacy-taste',
   );
 }

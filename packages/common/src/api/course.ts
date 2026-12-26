@@ -23,7 +23,7 @@ export interface CourseStreamCallbacks {
 
 export interface CourseStreamOptions {
   signal?: AbortSignal;
-  jobId?: string;
+  jobId: string;
 }
 
 export type CourseStreamErrorReason =
@@ -116,7 +116,7 @@ async function readCourseStream(
  * @param accessToken User JWT access token
  * @param payload Course creation parameters
  * @param callbacks Event listeners for progress and completion
- * @param options Optional owner cancellation and job ID sent as Idempotency-Key
+ * @param options Required job UUID sent as Idempotency-Key and optional cancellation signal
  * @returns The generated course ID
  * @throws ApiError for rejection and CourseStreamError for connection loss
  */
@@ -124,8 +124,8 @@ export function createCourseStreamApi(
   apiUrl: string,
   accessToken: string,
   payload: CourseCreateRequest,
-  callbacks?: CourseStreamCallbacks,
-  options?: CourseStreamOptions,
+  callbacks: CourseStreamCallbacks | undefined,
+  options: CourseStreamOptions,
 ): Promise<string> {
   logger.info(
     '[CourseAPI] createCourseStreamApi request:',
@@ -144,12 +144,12 @@ export function createCourseStreamApi(
         },
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          ...(options?.jobId ? { 'Idempotency-Key': options.jobId } : {}),
+          'Idempotency-Key': options.jobId,
         },
         signal,
       }),
     callbacks,
-    options?.signal,
+    options.signal,
     'legacy-course',
   );
 }

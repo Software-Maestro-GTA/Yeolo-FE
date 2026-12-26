@@ -5,6 +5,7 @@
  */
 import { http, HttpResponse } from 'msw';
 import { createCourseStreamApi } from '../../common/src/api/course';
+import type { CourseStreamCallbacks } from '../../common/src/api/course';
 import { server } from './mocks/server';
 
 // Expo's Jest preset installs stream polyfills. Keep the real parser and HTTP body in the same Node stream realm.
@@ -26,6 +27,18 @@ const payload = {
   totalDays: 2,
   budget: 1600000,
 };
+
+const jobId = 'c02a7c91-97b8-4a28-853e-ffceab02ad36';
+
+function startCourse(callbacks: CourseStreamCallbacks = {}) {
+  return createCourseStreamApi(
+    'https://api.test',
+    'test-token',
+    payload,
+    callbacks,
+    { jobId },
+  );
+}
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => server.resetHandlers());
@@ -57,7 +70,7 @@ it('keeps a completed course successful when the server connection breaks afterw
     }),
   );
   await expect(
-    createCourseStreamApi('https://api.test', 'test-token', payload, {
+    startCourse({
       onComplete: complete,
     }),
   ).resolves.toBe('completed-course');
@@ -75,9 +88,7 @@ it('rejects an incomplete stream instead of treating a disconnect as success', a
         ),
     ),
   );
-  await expect(
-    createCourseStreamApi('https://api.test', 'test-token', payload),
-  ).rejects.toMatchObject({
+  await expect(startCourse()).rejects.toMatchObject({
     reason: 'connection_lost',
     message: expect.stringContaining('Course ID'),
   });
@@ -85,9 +96,9 @@ it('rejects an incomplete stream instead of treating a disconnect as success', a
 
 it('classifies a network failure separately from explicit server errors', async () => {
   server.use(http.post('*/api/courses', () => HttpResponse.error()));
-  await expect(
-    createCourseStreamApi('https://api.test', 'test-token', payload),
-  ).rejects.toMatchObject({ reason: 'connection_lost' });
+  await expect(startCourse()).rejects.toMatchObject({
+    reason: 'connection_lost',
+  });
 });
 
 it('classifies a connection breaking during generation without publishing completion', async () => {
@@ -117,7 +128,7 @@ it('classifies a connection breaking during generation without publishing comple
     }),
   );
   await expect(
-    createCourseStreamApi('https://api.test', 'test-token', payload, {
+    startCourse({
       onProgress: progress,
       onComplete: complete,
     }),
@@ -139,7 +150,7 @@ it('rejects an unsuccessful terminal event without publishing a course ID', asyn
     ),
   );
   await expect(
-    createCourseStreamApi('https://api.test', 'test-token', payload, {
+    startCourse({
       onComplete: complete,
     }),
   ).rejects.toThrow('생성 실패');
@@ -170,7 +181,7 @@ it.each([
     );
 
     await expect(
-      createCourseStreamApi('https://api.test', 'test-token', payload, {
+      startCourse({
         onProgress: progress,
         onComplete: complete,
       }),
@@ -199,7 +210,7 @@ it('rejects a request canceled by the execution owner without publishing complet
     'test-token',
     payload,
     { onComplete: complete },
-    { signal: controller.signal },
+    { jobId, signal: controller.signal },
   );
   const rejected = expect(pending).rejects.toThrow();
   await started;

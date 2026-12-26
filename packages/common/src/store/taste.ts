@@ -3,10 +3,20 @@
  * @description Zustand global store for managing taste preference SSE streaming analysis states.
  */
 import { create } from 'zustand';
-import type { AnalyzeTastePayload, TasteAnalysisState } from '../types/taste';
-import { analyzeTastePreferenceStream } from '../api/taste';
+import type {
+  AnalyzeTastePayload,
+  StreamCallbacks,
+  TasteAnalysisState,
+} from '../types/taste';
 import { logger } from '../utils/logger';
 import { ApiError } from '../api/errors';
+
+export type TasteStreamFetcher = (
+  apiUrl: string,
+  accessToken: string,
+  payload: AnalyzeTastePayload,
+  callbacks: StreamCallbacks,
+) => Promise<string>;
 
 export interface TasteStoreState extends TasteAnalysisState {
   setProgress: (step: string, message: string) => void;
@@ -17,7 +27,7 @@ export interface TasteStoreState extends TasteAnalysisState {
     apiUrl: string,
     accessToken: string,
     payload: AnalyzeTastePayload,
-    fetcher?: typeof analyzeTastePreferenceStream,
+    fetcher: TasteStreamFetcher,
   ) => Promise<string | null>;
 }
 
@@ -64,12 +74,7 @@ export const useTasteStore = create<TasteStoreState>((set) => ({
     });
   },
 
-  analyzeTaste: async (
-    apiUrl,
-    accessToken,
-    payload,
-    fetcher = analyzeTastePreferenceStream,
-  ) => {
+  analyzeTaste: async (apiUrl, accessToken, payload, fetcher) => {
     logger.info('[TasteStore] Starting analyzeTaste with images payload:', {
       imageCount: payload.images?.length,
     });

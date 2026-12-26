@@ -6,6 +6,7 @@ import { analyzeTastePreferenceStream, fetchTasteProfileApi } from '../taste';
 import { ApiError } from '../errors';
 
 const API_URL = 'https://api.yeolo.com';
+const jobId = 'f0951c7a-7153-4579-948e-a55c809cdb9e';
 
 describe('Taste API Unit Tests (API-PREF-3, API-PREF-4)', () => {
   let fetchSpy: jest.SpyInstance;
@@ -108,6 +109,7 @@ describe('Taste API Unit Tests (API-PREF-3, API-PREF-4)', () => {
         .spyOn(globalThis, 'fetch')
         .mockImplementation(async (_input: any, init: any) => {
           expect(init?.headers?.['Accept-Language']).toBe('ko');
+          expect(init?.headers?.['Idempotency-Key']).toBe(jobId);
           return new Response(
             JSON.stringify({
               status: 400,
@@ -133,6 +135,7 @@ describe('Taste API Unit Tests (API-PREF-3, API-PREF-4)', () => {
             ],
           },
           {},
+          { jobId },
         ),
       ).rejects.toThrow('분석 가능한 이미지 메타데이터가 부족합니다.');
     });
